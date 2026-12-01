@@ -82,6 +82,18 @@ function getParityOutcome(parity, result) {
   return (side === "banker") === (parity === "odd") ? "win" : "loss";
 }
 
+function containsFourEightOrNine(value) {
+  return value !== null && value !== undefined && /[489]/.test(String(value));
+}
+
+function getPairCheckState(firstResult, secondResult) {
+  if (!firstResult || !secondResult) return null;
+  return containsFourEightOrNine(firstResult.value) ||
+    containsFourEightOrNine(secondResult.value)
+    ? "no"
+    : "yes";
+}
+
 export default function App() {
   const [historyData, setHistoryData] = useState({});
   const [loading, setLoading] = useState(true);
@@ -272,16 +284,36 @@ export default function App() {
       result,
     ]),
   );
+  const latestCoordinate =
+    coordinateResults[coordinateResults.length - 1] || null;
+  const latestX = latestCoordinate
+    ? getCoordinateIndex(latestCoordinate.x, coordinateResults.length - 1)
+    : 0;
+  const latestY = latestCoordinate
+    ? getCoordinateIndex(latestCoordinate.y, 0)
+    : 0;
+  const latestPairCheckState =
+    latestCoordinate && latestX >= 2
+      ? getPairCheckState(
+          paritySources.get(`${latestX - 2},${latestY}`),
+          paritySources.get(`${latestX - 1},${latestY}`),
+        )
+      : null;
   const parityOutcomeCounts = coordinateResults.reduce(
     (counts, result, index) => {
       const x = getCoordinateIndex(result.x, index);
       if (x < 2) return counts;
       const y = getCoordinateIndex(result.y, 0);
       const paritySource = paritySources.get(`${x - 2},${y}`);
+      const precedingResult = paritySources.get(`${x - 1},${y}`);
+      const pairCheckState = getPairCheckState(paritySource, precedingResult);
       const parity = paritySource
         ? getValueParity(paritySource.value)
         : null;
-      const outcome = getParityOutcome(parity, result.result);
+      const outcome =
+        pairCheckState === "yes"
+          ? getParityOutcome(parity, result.result)
+          : null;
       if (outcome) counts[outcome] += 1;
       return counts;
     },
@@ -431,8 +463,8 @@ export default function App() {
                     <Box
                       className="baccarat-grid baccarat-parity-grid"
                       style={{
-                        gridTemplateColumns: `repeat(${baccaratColumns}, 64px)`,
-                        gridTemplateRows: `repeat(${baccaratRows}, 64px)`,
+                        gridTemplateColumns: `repeat(${baccaratColumns + 1}, 64px)`,
+                        gridTemplateRows: `repeat(${baccaratRows + 1}, 64px)`,
                       }}
                     >
                       {coordinateResults.map((result, index) => {
@@ -443,7 +475,16 @@ export default function App() {
                         const parity = paritySource
                           ? getValueParity(paritySource.value)
                           : null;
-                        const outcome = getParityOutcome(parity, result.result);
+                        const precedingResult =
+                          x >= 2 ? paritySources.get(`${x - 1},${y}`) : null;
+                        const recentPairState = getPairCheckState(
+                          paritySource,
+                          precedingResult,
+                        );
+                        const outcome =
+                          recentPairState === "yes"
+                            ? getParityOutcome(parity, result.result)
+                            : null;
 
                         return (
                           <Box
@@ -473,6 +514,13 @@ export default function App() {
                                     size="small"
                                   />
                                 )}
+                                {recentPairState && (
+                                  <Chip
+                                    className={`baccarat-pair-check-chip ${recentPairState}`}
+                                    label={recentPairState.toUpperCase()}
+                                    size="small"
+                                  />
+                                )}
                               </>
                             )}
                             <Typography
@@ -490,6 +538,29 @@ export default function App() {
                           </Box>
                         );
                       })}
+                      <Box
+                        className={`baccarat-upcoming-cell ${latestPairCheckState || "unknown"}`}
+                        style={{
+                          gridColumn: latestX + 2,
+                          gridRow: latestY + 2,
+                        }}
+                        title="Upcoming bet recommendation based on the latest NO/YES state"
+                      >
+                        <Typography className="baccarat-upcoming-label">
+                          UP NEXT
+                        </Typography>
+                        <Chip
+                          className={`baccarat-upcoming-chip ${latestPairCheckState || "unknown"}`}
+                          label={
+                            latestPairCheckState === "no"
+                              ? "NO BET"
+                              : latestPairCheckState === "yes"
+                                ? "BET"
+                                : "N/A"
+                          }
+                          size="small"
+                        />
+                      </Box>
                     </Box>
                   </Box>
                 </Box>
