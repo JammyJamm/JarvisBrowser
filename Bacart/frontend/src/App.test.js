@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "./App";
 
 const mockFetch = jest.fn();
@@ -126,9 +126,11 @@ test("renders saved coordinate history on the Baccarat board", async () => {
       ".baccarat-grid:not(.baccarat-parity-grid) .baccarat-cell",
     ),
   ).toHaveLength(2);
-  expect(container.querySelector(".baccarat-grid").style.gridTemplateColumns).toBe(
-    "repeat(2, 64px)",
-  );
+  expect(
+    container.querySelector(
+      ".baccarat-grid:not(.baccarat-parity-grid)",
+    ).style.gridTemplateColumns,
+  ).toBe("repeat(2, 64px)");
   expect(container.querySelectorAll(".baccarat-value")[0]).toHaveTextContent(
     "4",
   );
@@ -197,14 +199,27 @@ test("shows source-value parity two columns to the right on the same row", async
       }),
     ),
   ).toEqual([]);
-  expect(container.querySelector(".baccarat-upcoming-cell")).toHaveClass("no");
-  expect(screen.getByText("NO BET")).toBeInTheDocument();
-  expect(container.querySelector(".baccarat-upcoming-cell").style.gridColumn).toBe(
-    "6",
-  );
-  expect(container.querySelector(".baccarat-upcoming-cell").style.gridRow).toBe(
-    "3",
-  );
+  expect(
+    Array.from(
+      container.querySelectorAll(".baccarat-prediction-cell"),
+      (cell) => cell.querySelector(".baccarat-prediction-chip").textContent,
+    ),
+  ).toEqual([...Array(10).fill("YES"), ...Array(10).fill("NO")]);
+  expect(
+    Array.from(
+      container.querySelectorAll(".baccarat-prediction-cell"),
+      (cell) => [cell.style.gridColumn, cell.style.gridRow],
+    ),
+  ).toEqual([
+    ...Array.from({ length: 10 }, (_, index) => [
+      String(index + 6),
+      "1",
+    ]),
+    ...Array.from({ length: 10 }, (_, index) => [
+      String(index + 5),
+      "2",
+    ]),
+  ]);
   expect(
     container.querySelectorAll(
       ".baccarat-parity-cell[style*='grid-column: 1'] .baccarat-parity-chip, .baccarat-parity-cell[style*='grid-column: 2'] .baccarat-parity-chip",
@@ -246,14 +261,18 @@ test("shows NO when either preceding value contains 4, 8, or 9", async () => {
   ).toBeInTheDocument();
   expect(screen.getByText("Wins · 3")).toBeInTheDocument();
   expect(screen.getByText("Losses · 1")).toBeInTheDocument();
-  expect(container.querySelector(".baccarat-upcoming-cell")).toHaveClass("yes");
-  expect(screen.getByText("BET")).toBeInTheDocument();
-  expect(container.querySelector(".baccarat-upcoming-cell").style.gridColumn).toBe(
-    "6",
-  );
-  expect(container.querySelector(".baccarat-upcoming-cell").style.gridRow).toBe(
-    "6",
-  );
+  expect(
+    Array.from(
+      container.querySelectorAll(".baccarat-prediction-cell"),
+      (cell) => cell.querySelector(".baccarat-prediction-chip").textContent,
+    ),
+  ).toEqual([
+    ...Array(10).fill("NO"),
+    ...Array(10).fill("NO"),
+    ...Array(10).fill("N/A"),
+    ...Array(10).fill("NO"),
+    ...Array(10).fill("YES"),
+  ]);
   expect(
     Array.from(
       container.querySelectorAll(".baccarat-pair-check-chip"),
@@ -293,6 +312,106 @@ test("shows NO when either preceding value contains 4, 8, or 9", async () => {
       ".baccarat-parity-cell[style*='grid-column: 3'][style*='grid-row: 3'] .baccarat-pair-check-chip",
     ),
   ).toHaveLength(0);
+});
+
+test("replaces a gray prediction cell with the arriving API result", async () => {
+  const firstResponse = {
+    success: true,
+    coordinateHistory: {
+      found: true,
+      count: 3,
+      results: [
+        { x: 0, y: 0, result: "Banker", value: "1", markers: [] },
+        { x: 1, y: 0, result: "Player", value: "2", markers: [] },
+        { x: 2, y: 0, result: "Banker", value: "3", markers: [] },
+      ],
+    },
+  };
+  const secondResponse = {
+    success: true,
+    coordinateHistory: {
+      found: true,
+      count: 4,
+      results: [
+        ...firstResponse.coordinateHistory.results,
+        { x: 3, y: 0, result: "Player", value: "5", markers: [] },
+      ],
+    },
+  };
+  mockFetch
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => firstResponse,
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => secondResponse,
+    });
+
+  const { container } = render(<App />);
+
+  expect(await screen.findByText("Baccarat Odd/Even road board")).toBeInTheDocument();
+  expect(
+    container.querySelector(
+      ".baccarat-prediction-cell[style*='grid-column: 4']",
+    ),
+  ).toHaveTextContent("YES");
+
+  fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
+
+  await waitFor(() => {
+    expect(
+      container.querySelector(
+        ".baccarat-parity-grid .baccarat-cell[style*='grid-column: 4'] .baccarat-value",
+      ),
+    ).toHaveTextContent("5");
+  });
+  expect(
+    container.querySelector(
+      ".baccarat-prediction-cell[style*='grid-column: 5']",
+    ),
+  ).toHaveTextContent("YES");
+  expect(
+    container.querySelector(
+      ".baccarat-prediction-cell[style*='grid-column: 4']",
+    ),
+  ).toBeNull();
+});
+
+test("flips win/loss for a green previous result and updates totals", async () => {
+  mockRoundHistory({
+    success: true,
+    coordinateHistory: {
+      found: true,
+      count: 4,
+      results: [
+        { x: 0, y: 0, result: "Banker", value: "1", markers: [] },
+        { x: 1, y: 0, result: "Tie", value: "2", markers: [] },
+        { x: 2, y: 0, result: "Banker", value: "3", markers: [] },
+        { x: 3, y: 0, result: "Player", value: "3", markers: [] },
+      ],
+    },
+  });
+
+  const { container } = render(<App />);
+
+  expect(
+    await screen.findByText("Baccarat Odd/Even road board"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Wins · 1")).toBeInTheDocument();
+  expect(screen.getByText("Losses · 1")).toBeInTheDocument();
+  expect(
+    Array.from(
+      container.querySelectorAll(".baccarat-outcome-chip"),
+      (chip) => ({
+        column: chip.closest(".baccarat-parity-cell").style.gridColumn,
+        state: chip.textContent,
+      }),
+    ),
+  ).toEqual([
+    { column: "3", state: "LOSS" },
+    { column: "4", state: "WIN" },
+  ]);
 });
 
 test("highlights matching values without rendering the previous-results section", async () => {
