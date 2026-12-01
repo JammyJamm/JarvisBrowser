@@ -519,6 +519,88 @@
   font-weight: 700 !important;
 }
 
+.baccarat-parity-board {
+  margin-bottom: 20px;
+}
+
+.baccarat-total-chip.win {
+  border: 1px solid #4ade80 !important;
+  background: #14532d !important;
+  color: #f0fdf4 !important;
+  font-weight: 800 !important;
+}
+
+.baccarat-total-chip.loss {
+  border: 1px solid #fb7185 !important;
+  background: #881337 !important;
+  color: #fff1f2 !important;
+  font-weight: 800 !important;
+}
+
+.baccarat-parity-legend-chip.odd,
+.baccarat-parity-chip.odd {
+  border: 1px solid #fcd34d !important;
+  background: #713f12 !important;
+  color: #fff7ed !important;
+}
+
+.baccarat-parity-legend-chip.even,
+.baccarat-parity-chip.even {
+  border: 1px solid #67e8f9 !important;
+  background: #164e63 !important;
+  color: #ecfeff !important;
+}
+
+.baccarat-parity-chip.unknown {
+  border: 1px solid #94a3b8 !important;
+  background: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+.baccarat-parity-chip {
+  position: absolute !important;
+  bottom: 3px;
+  left: 3px;
+  z-index: 1;
+  height: 16px !important;
+  border-radius: 999px !important;
+  font-size: 8px !important;
+  font-weight: 900 !important;
+}
+
+.baccarat-parity-chip .MuiChip-label {
+  padding-right: 4px !important;
+  padding-left: 4px !important;
+}
+
+.baccarat-outcome-chip {
+  position: absolute !important;
+  right: 3px;
+  bottom: 3px;
+  z-index: 1;
+  height: 16px !important;
+  border-radius: 999px !important;
+  font-size: 8px !important;
+  font-weight: 900 !important;
+}
+
+.baccarat-outcome-chip .MuiChip-label {
+  padding-right: 4px !important;
+  padding-left: 4px !important;
+}
+
+.baccarat-outcome-chip.win {
+  border: 1px solid #4ade80 !important;
+  background: #14532d !important;
+  color: #f0fdf4 !important;
+}
+
+.baccarat-outcome-chip.loss {
+  border: 1px solid #fb7185 !important;
+  background: #881337 !important;
+  color: #fff1f2 !important;
+}
+
 .pair-summary-chip {
   border: 1px solid #e8c75c !important;
   background: #463c1c !important;
@@ -679,6 +761,10 @@
   font-family: Consolas, "Courier New", monospace !important;
   font-size: 9px !important;
   line-height: 1 !important;
+}
+
+.baccarat-parity-cell .baccarat-coordinate {
+  top: 5px;
 }
 
 .baccarat-board .baccarat-value {

@@ -67,6 +67,21 @@ function getCoordinateIndex(value, fallback) {
   return Number.isInteger(number) && number >= 0 ? number : fallback;
 }
 
+function getValueParity(value) {
+  if (value === null || value === undefined || String(value).trim() === "") {
+    return null;
+  }
+  const number = Number(value);
+  if (!Number.isInteger(number)) return null;
+  return Math.abs(number % 2) === 1 ? "odd" : "even";
+}
+
+function getParityOutcome(parity, result) {
+  const side = getBaccaratSide(result);
+  if (!parity || !side) return null;
+  return (side === "banker") === (parity === "odd") ? "win" : "loss";
+}
+
 export default function App() {
   const [historyData, setHistoryData] = useState({});
   const [loading, setLoading] = useState(true);
@@ -251,6 +266,27 @@ export default function App() {
       (result, index) => getCoordinateIndex(result.x, index) + 1,
     ),
   );
+  const paritySources = new Map(
+    coordinateResults.map((result, index) => [
+      `${getCoordinateIndex(result.x, index)},${getCoordinateIndex(result.y, 0)}`,
+      result,
+    ]),
+  );
+  const parityOutcomeCounts = coordinateResults.reduce(
+    (counts, result, index) => {
+      const x = getCoordinateIndex(result.x, index);
+      if (x < 2) return counts;
+      const y = getCoordinateIndex(result.y, 0);
+      const paritySource = paritySources.get(`${x - 2},${y}`);
+      const parity = paritySource
+        ? getValueParity(paritySource.value)
+        : null;
+      const outcome = getParityOutcome(parity, result.result);
+      if (outcome) counts[outcome] += 1;
+      return counts;
+    },
+    { win: 0, loss: 0 },
+  );
   const displayCount = coordinateResults.length || results.length;
   const updatedAt = historyData.time || lastFetchedAt || "Not available";
 
@@ -346,7 +382,119 @@ export default function App() {
                 <CircularProgress />
               </Stack>
             ) : coordinateResults.length > 0 ? (
-              <Box className="result-board baccarat-board">
+              <>
+                <Box className="result-board baccarat-board baccarat-parity-board">
+                  <Stack
+                    direction={{ xs: "column", md: "row" }}
+                    justifyContent="space-between"
+                    alignItems={{ xs: "flex-start", md: "center" }}
+                    spacing={2}
+                    sx={{ mb: 3 }}
+                  >
+                    <Box>
+                      <Typography variant="h6" sx={{ fontWeight: 800 }}>
+                        Baccarat Odd/Even road board
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Odd or even classification of each result value
+                      </Typography>
+                    </Box>
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                      <Chip
+                        className="result-summary-chip"
+                        label={`${coordinateHistory.count} results`}
+                        size="small"
+                      />
+                      <Chip
+                        className="baccarat-total-chip win"
+                        label={`Wins · ${parityOutcomeCounts.win}`}
+                        size="small"
+                      />
+                      <Chip
+                        className="baccarat-total-chip loss"
+                        label={`Losses · ${parityOutcomeCounts.loss}`}
+                        size="small"
+                      />
+                      <Chip
+                        className="baccarat-parity-legend-chip odd"
+                        label="Odd"
+                        size="small"
+                      />
+                      <Chip
+                        className="baccarat-parity-legend-chip even"
+                        label="Even"
+                        size="small"
+                      />
+                    </Stack>
+                  </Stack>
+                  <Box className="baccarat-board-scroll">
+                    <Box
+                      className="baccarat-grid baccarat-parity-grid"
+                      style={{
+                        gridTemplateColumns: `repeat(${baccaratColumns}, 64px)`,
+                        gridTemplateRows: `repeat(${baccaratRows}, 64px)`,
+                      }}
+                    >
+                      {coordinateResults.map((result, index) => {
+                        const x = getCoordinateIndex(result.x, index);
+                        const y = getCoordinateIndex(result.y, 0);
+                        const paritySource =
+                          x >= 2 ? paritySources.get(`${x - 2},${y}`) : null;
+                        const parity = paritySource
+                          ? getValueParity(paritySource.value)
+                          : null;
+                        const outcome = getParityOutcome(parity, result.result);
+
+                        return (
+                          <Box
+                            className="baccarat-cell baccarat-parity-cell"
+                            key={`${x}-${y}-${index}`}
+                            style={{
+                              gridColumn: x + 1,
+                              gridRow: y + 1,
+                              "--result-color": getBaccaratColor(
+                                result.result,
+                                result.color,
+                              ),
+                            }}
+                            title={`${result.result || "Unknown"} · ${result.value ?? "-"} · (${result.x ?? "?"}, ${result.y ?? "?"})${paritySource ? ` · ${parity || "unknown"} parity from (${x - 2}, ${y})` : ""}`}
+                          >
+                            {x >= 2 && (
+                              <>
+                                <Chip
+                                  className={`baccarat-parity-chip ${parity || "unknown"}`}
+                                  label={parity ? parity.toUpperCase() : "N/A"}
+                                  size="small"
+                                />
+                                {outcome && (
+                                  <Chip
+                                    className={`baccarat-outcome-chip ${outcome}`}
+                                    label={outcome.toUpperCase()}
+                                    size="small"
+                                  />
+                                )}
+                              </>
+                            )}
+                            <Typography
+                              className="baccarat-coordinate"
+                              component="span"
+                            >
+                              {result.x ?? "?"},{result.y ?? "?"}
+                            </Typography>
+                            <Typography
+                              className="baccarat-value"
+                              component="span"
+                            >
+                              {result.value ?? "-"}
+                            </Typography>
+                          </Box>
+                        );
+                      })}
+                    </Box>
+                  </Box>
+                </Box>
+
+                <Box className="result-board baccarat-board">
                 <Stack
                   direction={{ xs: "column", md: "row" }}
                   justifyContent="space-between"
@@ -555,7 +703,8 @@ export default function App() {
                     })}
                   </Box>
                 </Box>
-              </Box>
+                </Box>
+              </>
             ) : results.length === 0 ? (
               <Alert severity="info">
                 No Baccarat results are available from the round-history API.

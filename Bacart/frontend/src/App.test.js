@@ -121,7 +121,11 @@ test("renders saved coordinate history on the Baccarat board", async () => {
   );
   expect(screen.getByText("Banker · 1")).toBeInTheDocument();
   expect(screen.getByText("Player · 1")).toBeInTheDocument();
-  expect(container.querySelectorAll(".baccarat-cell")).toHaveLength(2);
+  expect(
+    container.querySelectorAll(
+      ".baccarat-grid:not(.baccarat-parity-grid) .baccarat-cell",
+    ),
+  ).toHaveLength(2);
   expect(container.querySelector(".baccarat-grid").style.gridTemplateColumns).toBe(
     "repeat(2, 64px)",
   );
@@ -129,6 +133,81 @@ test("renders saved coordinate history on the Baccarat board", async () => {
     "4",
   );
   expect(container.querySelectorAll(".baccarat-marker")).toHaveLength(1);
+});
+
+test("shows source-value parity two columns to the right on the same row", async () => {
+  mockRoundHistory({
+    success: true,
+    coordinateHistory: {
+      found: true,
+      count: 9,
+      results: [
+        { x: 0, y: 0, result: "Banker", value: "7", markers: [] },
+        { x: 1, y: 0, result: "Player", value: "8", markers: [] },
+        { x: 2, y: 0, result: "Banker", value: "8", markers: [] },
+        { x: 3, y: 0, result: "Player", value: "7", markers: [] },
+        { x: 4, y: 0, result: "Banker", value: "6", markers: [] },
+        { x: 0, y: 1, result: "Player", value: "8", markers: [] },
+        { x: 1, y: 1, result: "Banker", value: "7", markers: [] },
+        { x: 2, y: 1, result: "Banker", value: "9", markers: [] },
+        { x: 3, y: 1, result: "Player", value: "9", markers: [] },
+      ],
+    },
+  });
+
+  const { container } = render(<App />);
+
+  expect(
+    await screen.findByText("Baccarat Odd/Even road board"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Wins · 2")).toBeInTheDocument();
+  expect(screen.getByText("Losses · 3")).toBeInTheDocument();
+  expect(
+    container.querySelector(".baccarat-parity-board").compareDocumentPosition(
+      container.querySelector(".baccarat-board:not(.baccarat-parity-board)"),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    Array.from(
+      container.querySelectorAll(".baccarat-parity-chip"),
+      (chip) => ({
+        cell: chip.closest(".baccarat-parity-cell").style.gridColumn,
+        label: chip.textContent,
+        parity: chip.classList.contains("odd")
+          ? "odd"
+          : chip.classList.contains("even")
+            ? "even"
+            : "unknown",
+      }),
+    ),
+  ).toEqual([
+    { cell: "3", label: "ODD", parity: "odd" },
+    { cell: "4", label: "EVEN", parity: "even" },
+    { cell: "5", label: "EVEN", parity: "even" },
+    { cell: "3", label: "EVEN", parity: "even" },
+    { cell: "4", label: "ODD", parity: "odd" },
+  ]);
+  expect(
+    Array.from(
+      container.querySelectorAll(".baccarat-outcome-chip"),
+      (chip) => ({
+        cell: chip.closest(".baccarat-parity-cell").style.gridColumn,
+        row: chip.closest(".baccarat-parity-cell").style.gridRow,
+        state: chip.textContent.toLowerCase(),
+      }),
+    ),
+  ).toEqual([
+    { cell: "3", row: "1", state: "win" },
+    { cell: "4", row: "1", state: "win" },
+    { cell: "5", row: "1", state: "loss" },
+    { cell: "3", row: "2", state: "loss" },
+    { cell: "4", row: "2", state: "loss" },
+  ]);
+  expect(
+    container.querySelectorAll(
+      ".baccarat-parity-cell[style*='grid-column: 1'] .baccarat-parity-chip, .baccarat-parity-cell[style*='grid-column: 2'] .baccarat-parity-chip",
+    ),
+  ).toHaveLength(0);
 });
 
 test("highlights matching values without rendering the previous-results section", async () => {
