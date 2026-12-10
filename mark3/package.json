@@ -13,6 +13,7 @@
     "dev": "concurrently -k \"npm run backend\" \"npm start\"",
     "mcp": "npx @playwright/mcp@0.0.78 --port 8931",
     "test": "node tests/run-all-tests.js",
+    "build": "npm run build:ui",
     "build:ui": "npm --workspace=@jarvis/shared-ui run build",
     "desktop:start": "npm run build:ui && electron .",
     "desktop:pack": "npm run build:ui && electron-builder --dir",
