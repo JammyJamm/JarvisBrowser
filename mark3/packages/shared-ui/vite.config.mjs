@@ -12,12 +12,17 @@ function copyIconsPlugin() {
     name: "copy-feather-icons",
     writeBundle() {
       const srcDir = path.join(rendererRoot, "icon");
-      const destDir = path.join(outDir, "assets", "icon");
       if (!fs.existsSync(srcDir)) return;
-      fs.mkdirSync(destDir, { recursive: true });
-      for (const file of fs.readdirSync(srcDir)) {
-        if (file.endsWith(".svg")) {
-          fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file));
+      const destDirs = [
+        path.join(outDir, "icon"),
+        path.join(outDir, "assets", "icon"),
+      ];
+      for (const destDir of destDirs) {
+        fs.mkdirSync(destDir, { recursive: true });
+        for (const file of fs.readdirSync(srcDir)) {
+          if (file.endsWith(".svg")) {
+            fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file));
+          }
         }
       }
     },
@@ -34,6 +39,7 @@ export default defineConfig({
       "@jarvis/history": path.resolve(__dirname, "../history/src/index.js"),
       "@jarvis/settings": path.resolve(__dirname, "../settings/src/index.js"),
       "@jarvis/downloads": path.resolve(__dirname, "../downloads/src/index.js"),
+      "@jarvis/page-intelligence": path.resolve(__dirname, "../page-intelligence/src/index.js"),
       "@jarvis/shared-bridge": path.resolve(__dirname, "./src/platform-bridge.js"),
     },
   },

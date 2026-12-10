@@ -30,7 +30,10 @@
     "firebase": "^12.18.0",
     "node-fetch": "^2.7.0",
     "openai": "^6.32.0",
-    "playwright": "^1.60.0"
+    "pdfjs-dist": "^5.6.205",
+    "playwright": "^1.60.0",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "concurrently": "^8.0.0",

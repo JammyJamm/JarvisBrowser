@@ -96,3 +96,16 @@ contextBridge.exposeInMainWorld("officeTimerAPI", {
   onNetworkChanged: createEventSubscriber("office-network-changed"),
   onPowerEvent: createEventSubscriber("office-power-event"),
 });
+
+contextBridge.exposeInMainWorld("captureAPI", {
+  captureFullPage: (options) => ipcRenderer.invoke("capture:full-page", options),
+  extractPage: (options) => ipcRenderer.invoke("capture:extract-page", options),
+  runOcr: (options) => ipcRenderer.invoke("capture:run-ocr", options),
+  cancelJob: (jobId) => ipcRenderer.invoke("capture:cancel", jobId),
+  getState: () => ipcRenderer.invoke("capture:get-state"),
+  clearCapture: () => ipcRenderer.invoke("capture:clear"),
+  saveScreenshot: () => ipcRenderer.invoke("capture:save-screenshot"),
+  exportText: (options) => ipcRenderer.invoke("capture:export-text", options),
+  exportCsv: (options) => ipcRenderer.invoke("capture:export-csv", options),
+  onProgress: createEventSubscriber("capture-progress"),
+});

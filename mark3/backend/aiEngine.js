@@ -29,6 +29,11 @@
 //
 //==========================================================
 
+import {
+  buildGroundedAiPrompt,
+  buildOfflinePageAnalysis,
+} from "../packages/page-intelligence/src/index.js";
+
 //==========================================================
 // CONFIGURATION
 //==========================================================
@@ -38,6 +43,87 @@ const OLLAMA_ENDPOINT =
 
 const AI_MODEL = process.env.AI_MODEL || "qwen3:8b";
 const MAX_TOKENS = Number(process.env.AI_MAX_TOKENS || 256);
+
+async function streamOllamaPrompt(prompt, { maxTokens = MAX_TOKENS, debug = false, onStream = null } = {}) {
+  const response = await fetch(OLLAMA_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: AI_MODEL,
+      prompt,
+      stream: true,
+      think: false,
+      keep_alive: "10m",
+      options: { temperature: 0, num_predict: maxTokens },
+    }),
+  });
+
+  if (!response.ok) {
+    let errorText = "";
+    try {
+      errorText = await response.text();
+    } catch {}
+    throw new Error(`Ollama returned HTTP ${response.status}${errorText ? `: ${errorText}` : ""}`);
+  }
+
+  if (!response.body || typeof response.body[Symbol.asyncIterator] !== "function") {
+    throw new Error("Ollama response stream is unavailable.");
+  }
+
+  let finalText = "";
+  let buffer = "";
+  let streamFinished = false;
+
+  for await (const chunk of response.body) {
+    if (streamFinished) break;
+    buffer += Buffer.from(chunk).toString("utf8");
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let json;
+      try {
+        json = JSON.parse(trimmed);
+      } catch (parseError) {
+        if (debug) console.warn("[AI Engine] Invalid Ollama chunk:", parseError.message);
+        continue;
+      }
+
+      if (typeof json.response === "string") {
+        finalText += json.response;
+        if (typeof onStream === "function") {
+          try {
+            await onStream(json.response);
+          } catch {}
+        }
+      }
+      if (json.done === true) {
+        streamFinished = true;
+        break;
+      }
+    }
+  }
+
+  if (!streamFinished && buffer.trim()) {
+    try {
+      const json = JSON.parse(buffer.trim());
+      if (typeof json.response === "string") {
+        finalText += json.response;
+        if (typeof onStream === "function") {
+          try {
+            await onStream(json.response);
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+
+  return finalText.trim();
+}
 
 //==========================================================
 // CHAT
@@ -88,13 +174,17 @@ async function chat(command, context = {}) {
   // CHAT PROMPT
   //--------------------------------------------------------
 
+  const pageContextBlock = context.pageContext?.content
+    ? `\nExtracted webpage context (${context.pageContext.title || "Current page"} - ${context.pageContext.url || ""}):\n${String(context.pageContext.content).slice(0, 8000)}\nUse ONLY facts present in this extracted context when answering questions about the page. If something is not in the extracted context, say so clearly.\n`
+    : "";
+
   const prompt = `You are svgJarvis, an intelligent browser automation and interactive assistant inside Jarvis Browser.
 You follow PLAN -> OBSERVE -> ACT -> VERIFY -> UPDATE -> REPLAN using actual browser state as the source of truth.
 You CAN interact with live websites (including e-commerce sites like Flipkart or Amazon, forms, search, variants, cart/checkout with explicit user permission) through browser automation AND access the local project folder, check system tools, and auto-install software/CLIs/packages (winget, pip, npm, cli-anything-hub, or GitHub repositories) with user approval.
 Never claim you cannot interact with external websites. Answer the user directly and concisely, or tell them how to phrase an action if they asked a general question.
 Never guess ambiguous selections or independently authorize financial/payment transactions.
 Never fabricate command outputs, verification evidence, or pretend an installation or purchase happened if it was not verified in the browser.
-Recent conversation:
+${pageContextBlock}Recent conversation:
 ${(Array.isArray(context.conversationHistory) ? context.conversationHistory : [])
   .slice(-16)
   .map((turn) => `${turn.role}: ${String(turn.content || "").slice(0, 1200)}`)
@@ -107,211 +197,19 @@ Answer:`
   //--------------------------------------------------------
 
   try {
-    const response = await fetch(OLLAMA_ENDPOINT, {
-      method: "POST",
-
-      headers: {
-        "Content-Type": "application/json",
-      },
-
-      body: JSON.stringify({
-        model: AI_MODEL,
-
-        prompt,
-
-        stream: true,
-        think: false,
-        keep_alive: "10m",
-        options: { temperature: 0, num_predict: MAX_TOKENS },
-      }),
+    const reply = await streamOllamaPrompt(prompt, {
+      maxTokens: MAX_TOKENS,
+      debug: context.debug,
+      onStream: context.onStream,
     });
-
-    //------------------------------------------------------
-    // HTTP ERROR
-    //------------------------------------------------------
-
-    if (!response.ok) {
-      let errorText = "";
-
-      try {
-        errorText = await response.text();
-      } catch {}
-
-      throw new Error(
-        `Ollama returned HTTP ${response.status}${
-          errorText ? `: ${errorText}` : ""
-        }`,
-      );
-    }
-
-    //------------------------------------------------------
-    // STREAM VALIDATION
-    //------------------------------------------------------
-
-    if (
-      !response.body ||
-      typeof response.body[Symbol.asyncIterator] !== "function"
-    ) {
-      throw new Error("Ollama response stream is unavailable.");
-    }
-
-    //------------------------------------------------------
-    // STREAM RESPONSE
-    //------------------------------------------------------
-
-    let finalText = "";
-
-    let buffer = "";
-
-    let streamFinished = false;
-
-    //------------------------------------------------------
-    // READ STREAM
-    //------------------------------------------------------
-
-    for await (const chunk of response.body) {
-      if (streamFinished) {
-        break;
-      }
-
-      //----------------------------------------------------
-      // Convert chunk to text
-      //----------------------------------------------------
-
-      buffer += Buffer.from(chunk).toString("utf8");
-
-      //----------------------------------------------------
-      // Ollama returns NDJSON
-      //
-      // Example:
-      //
-      // {"response":"Hello"}
-      // {"response":" there"}
-      // {"done":true}
-      //
-      //----------------------------------------------------
-
-      const lines = buffer.split("\n");
-
-      //----------------------------------------------------
-      // Keep incomplete line
-      //----------------------------------------------------
-
-      buffer = lines.pop() || "";
-
-      //----------------------------------------------------
-      // Process complete lines
-      //----------------------------------------------------
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-
-        if (!trimmed) {
-          continue;
-        }
-
-        let json;
-
-        try {
-          json = JSON.parse(trimmed);
-        } catch (parseError) {
-          if (context.debug) {
-            console.warn(
-              "[AI Engine] Invalid Ollama chunk:",
-              parseError.message,
-            );
-          }
-
-          continue;
-        }
-
-        //------------------------------------------------
-        // AI TEXT
-        //------------------------------------------------
-
-        if (typeof json.response === "string") {
-          finalText += json.response;
-
-          //------------------------------------------------
-          // LIVE UI STREAM
-          //------------------------------------------------
-
-          if (typeof context.onStream === "function") {
-            try {
-              await context.onStream(json.response);
-            } catch (streamError) {
-              if (context.debug) {
-                console.warn(
-                  "[AI Engine] UI stream callback failed:",
-                  streamError.message,
-                );
-              }
-            }
-          }
-        }
-
-        //------------------------------------------------
-        // STREAM COMPLETE
-        //------------------------------------------------
-
-        if (json.done === true) {
-          streamFinished = true;
-
-          break;
-        }
-      }
-    }
-
-    //------------------------------------------------------
-    // PROCESS REMAINING BUFFER
-    //------------------------------------------------------
-
-    if (!streamFinished && buffer.trim()) {
-      try {
-        const json = JSON.parse(buffer.trim());
-
-        if (typeof json.response === "string") {
-          finalText += json.response;
-
-          if (typeof context.onStream === "function") {
-            try {
-              await context.onStream(json.response);
-            } catch {}
-          }
-        }
-      } catch (parseError) {
-        if (context.debug) {
-          console.warn(
-            "[AI Engine] Failed to parse final Ollama chunk:",
-            parseError.message,
-          );
-        }
-      }
-    }
-
-    //------------------------------------------------------
-    // FINAL REPLY
-    //------------------------------------------------------
-
-    const reply = finalText.trim();
-
-    //------------------------------------------------------
-    // EMPTY RESPONSE
-    //------------------------------------------------------
 
     if (!reply) {
       return {
         success: true,
-
         reply: "I don't have a response for that.",
-
         model: AI_MODEL,
       };
     }
-
-    //------------------------------------------------------
-    // SUCCESS
-    //------------------------------------------------------
 
     if (context.debug) {
       console.log("[AI Engine] Chat response:", reply);
@@ -319,50 +217,130 @@ Answer:`
 
     return {
       success: true,
-
       reply,
-
       model: AI_MODEL,
     };
   } catch (err) {
-    //------------------------------------------------------
-    // ERROR
-    //------------------------------------------------------
-
     console.error("[AI Engine] Error:", err);
-
     throw new Error(`Ollama Chat failed: ${err?.message || String(err)}`);
   }
 }
 
-//==========================================================
-// DEFAULT EXPORT
-//==========================================================
-//
-// IMPORTANT
-// ----------
-// CommandRouter expects:
-//
-// aiEngine.chat()
-//
-// Therefore we export an object containing chat().
-//
-//==========================================================
+async function analyzePageContent({
+  action = "ask",
+  content = "",
+  question = "",
+  targetLanguage = "English",
+  metadata = {},
+  tables = [],
+  links = [],
+  debug = false,
+  onStream = null,
+} = {}) {
+  const cleanContent = String(content || "").trim();
+  if (!cleanContent) {
+    throw new Error("No extracted webpage content provided for analysis.");
+  }
+
+  try {
+    // If page is very large and user asked for summarize/notes, process chunks cleanly first
+    const CHUNK_LIMIT = 12000;
+    if (cleanContent.length > CHUNK_LIMIT && ["summarize", "notes"].includes(action)) {
+      const chunks = [];
+      for (let i = 0; i < cleanContent.length && chunks.length < 4; i += CHUNK_LIMIT) {
+        chunks.push(cleanContent.slice(i, i + CHUNK_LIMIT));
+      }
+
+      const partialSummaries = [];
+      for (let idx = 0; idx < chunks.length; idx += 1) {
+        const partPrompt = buildGroundedAiPrompt({
+          action: "summarize",
+          content: chunks[idx],
+          metadata: {
+            ...metadata,
+            title: `${metadata?.title || "Page"} (Section ${idx + 1}/${chunks.length})`,
+          },
+          maxContextChars: CHUNK_LIMIT,
+        });
+        const partReply = await streamOllamaPrompt(partPrompt, { maxTokens: 512, debug });
+        if (partReply) partialSummaries.push(partReply);
+      }
+
+      const finalPrompt = buildGroundedAiPrompt({
+        action,
+        content: partialSummaries.join("\n\n"),
+        question,
+        targetLanguage,
+        metadata,
+        tables,
+        links,
+        maxContextChars: CHUNK_LIMIT,
+      });
+      const reply = await streamOllamaPrompt(finalPrompt, {
+        maxTokens: 1024,
+        debug,
+        onStream,
+      });
+      return {
+        success: true,
+        action,
+        reply: reply || partialSummaries.join("\n\n"),
+        model: AI_MODEL,
+        chunksAnalyzed: chunks.length,
+      };
+    }
+
+    const prompt = buildGroundedAiPrompt({
+      action,
+      content: cleanContent,
+      question,
+      targetLanguage,
+      metadata,
+      tables,
+      links,
+      maxContextChars: 14000,
+    });
+
+    const reply = await streamOllamaPrompt(prompt, {
+      maxTokens: 1024,
+      debug,
+      onStream,
+    });
+
+    return {
+      success: true,
+      action,
+      reply: reply || "No matching answer found in the extracted page content.",
+      model: AI_MODEL,
+      chunksAnalyzed: 1,
+    };
+  } catch (err) {
+    console.warn("[AI Engine] Ollama unavailable for page intelligence; using offline fallback:", err?.message || err);
+    const offlineReply = buildOfflinePageAnalysis({
+      action,
+      content: cleanContent,
+      question,
+      targetLanguage,
+      metadata,
+      tables,
+      links,
+    });
+    return {
+      success: true,
+      action,
+      reply: offlineReply,
+      model: "offline-extractive",
+      offlineFallback: true,
+      chunksAnalyzed: 1,
+    };
+  }
+}
 
 const aiEngine = {
   chat,
+  analyzePageContent,
 };
 
 export default aiEngine;
 
-//==========================================================
-// NAMED EXPORT
-//==========================================================
-//
-// Optional direct import:
-//
-// import { chat } from "./aiEngine.js";
-//
-//==========================================================
-
-export { chat };
+export { chat, analyzePageContent };

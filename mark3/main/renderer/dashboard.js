@@ -1707,6 +1707,7 @@
       }
     }
   }
+  window.resizeJarvisBrowserHost = resizeBrowserHost;
 
   function renderTabs() {
     // Unified tab bar rendering is owned by tabs.js + TabStore
@@ -2331,6 +2332,11 @@
 
     if (tool === "private") {
       await openTab(null, { isPrivate: true });
+      return;
+    }
+
+    if (tool === "capture") {
+      window.captureOcrController?.togglePanel?.();
       return;
     }
 

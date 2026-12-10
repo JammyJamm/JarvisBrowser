@@ -965,6 +965,8 @@ async function handleChat(command, context = {}) {
 
     conversationHistory: context.conversationHistory,
 
+    pageContext: context.pageContext,
+
     debug: CONFIG.debug,
 
     onStream: context.onStream,
@@ -1773,6 +1775,8 @@ app.post("/run", async (req, res) => {
           requestId: req.requestId,
 
           conversationHistory,
+
+          pageContext: req.body?.pageContext || null,
         });
 
         stopTimer(started);
@@ -3209,6 +3213,45 @@ app.post("/api/office-timer/attendance", async (req, res) => {
   const { date, ...payload } = req.body || {};
   const result = await saveOfficeAttendance(date, payload);
   return res.status(result.success ? 200 : 500).json(result);
+});
+
+app.post("/api/page-intelligence/analyze", async (req, res) => {
+  try {
+    const {
+      action = "ask",
+      content = "",
+      question = "",
+      targetLanguage = "English",
+      metadata = {},
+      tables = [],
+      links = [],
+    } = req.body || {};
+
+    if (!String(content || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        error: "Extracted webpage content is required.",
+      });
+    }
+
+    const result = await aiEngine.analyzePageContent({
+      action,
+      content,
+      question,
+      targetLanguage,
+      metadata,
+      tables,
+      links,
+      debug: CONFIG.debug,
+    });
+
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Page intelligence analysis failed.",
+    });
+  }
 });
 
 //==========================================================

@@ -192,6 +192,9 @@
               <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="private" aria-label="New private tab" title="New private tab">
                 <span class="icon feather-icon" data-feather="eye-off" aria-hidden="true"></span>
               </button>
+              <button id="browserCaptureButton" class="toolbar-button browser-tool-button" type="button" data-browser-tool="capture" aria-label="Full-page capture & OCR" title="Full-page capture & OCR" aria-expanded="false">
+                <span class="icon feather-icon" data-feather="camera" aria-hidden="true"></span>
+              </button>
               <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="settings" aria-label="Browser settings" title="Browser settings">
                 <span class="icon feather-icon" data-feather="sliders" aria-hidden="true"></span>
               </button>
@@ -201,6 +204,115 @@
             <div class="browser-utilities">
               <div id="browserUtilityPanel" class="utility-panel" hidden><div class="card-heading"><h3 id="utilityPanelTitle"></h3><button class="icon-button" type="button" data-action="close-utility" aria-label="Close panel"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button></div><div id="browserUtilityContent"></div></div>
             </div>
+            <section id="captureOcrPanel" class="capture-ocr-panel" aria-label="Full-Page Capture and OCR Intelligence" hidden>
+              <div class="capture-ocr-header">
+                <div class="capture-ocr-title-group">
+                  <strong>Full-Page Capture &amp; OCR</strong>
+                  <span id="captureMetaBadge" class="capture-meta-badge">Ready</span>
+                </div>
+                <div class="capture-ocr-top-actions">
+                  <button id="captureFullPageBtn" class="primary-button capture-action-btn" type="button">Capture Full Page</button>
+                  <button id="captureExtractTextBtn" class="subtle-button capture-action-btn" type="button">Extract Text</button>
+                  <select id="captureOcrLangSelect" class="capture-select" aria-label="OCR language">
+                    <option value="eng">English (eng)</option>
+                    <option value="eng+spa">English + Spanish</option>
+                    <option value="eng+fra">English + French</option>
+                    <option value="eng+deu">English + German</option>
+                    <option value="eng+hin">English + Hindi</option>
+                    <option value="eng+tam">English + Tamil</option>
+                    <option value="eng+jpn">English + Japanese</option>
+                    <option value="eng+chi_sim">English + Chinese</option>
+                  </select>
+                  <button id="captureRunOcrBtn" class="subtle-button capture-action-btn" type="button">Run OCR</button>
+                  <button id="captureCancelBtn" class="subtle-button capture-cancel-btn" type="button" hidden>Cancel</button>
+                  <button id="captureDownloadShotBtn" class="subtle-button capture-action-btn" type="button" disabled>Download Screenshot</button>
+                  <button id="captureExportTextBtn" class="subtle-button capture-action-btn" type="button" disabled>Export Text</button>
+                  <button id="captureExportCsvBtn" class="subtle-button capture-action-btn" type="button" disabled>Export CSV</button>
+                  <button id="closeCapturePanelBtn" class="icon-button" type="button" aria-label="Close Capture & OCR" title="Close"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button>
+                </div>
+              </div>
+
+              <div id="captureProgressRow" class="capture-progress-row" hidden>
+                <div class="capture-progress-info">
+                  <span id="captureProgressLabel">Processing...</span>
+                  <strong id="captureProgressPercent">0%</strong>
+                </div>
+                <div class="capture-progress-track"><div id="captureProgressFill" class="capture-progress-fill" style="width: 0%"></div></div>
+              </div>
+
+              <div id="captureErrorBanner" class="capture-error-banner" hidden>
+                <span id="captureErrorMessage"></span>
+                <div class="capture-error-actions">
+                  <button id="captureRetryStitchBtn" class="subtle-button" type="button">Retry Scroll-Stitch</button>
+                  <button id="captureDomOnlyBtn" class="subtle-button" type="button">Extract DOM Only</button>
+                  <button id="captureDismissErrorBtn" class="subtle-button" type="button">Dismiss</button>
+                </div>
+              </div>
+
+              <div class="capture-ai-toolbar">
+                <input id="captureAiInput" type="text" class="capture-ai-input" placeholder="Ask Jarvis about this page or search extracted text..." autocomplete="off" />
+                <button id="captureAskJarvisBtn" class="primary-button" type="button">Ask Jarvis</button>
+                <button id="captureSummarizeBtn" class="subtle-button" type="button">Summarize Page</button>
+                <button id="captureSearchBtn" class="subtle-button" type="button">Search Page</button>
+                <button id="captureExplainBtn" class="subtle-button" type="button">Explain</button>
+                <button id="captureNotesBtn" class="subtle-button" type="button">Notes</button>
+                <select id="captureTranslateLang" class="capture-select" aria-label="Translation language">
+                  <option value="English">English</option>
+                  <option value="Spanish">Spanish</option>
+                  <option value="French">French</option>
+                  <option value="German">German</option>
+                  <option value="Hindi">Hindi</option>
+                  <option value="Tamil">Tamil</option>
+                  <option value="Japanese">Japanese</option>
+                  <option value="Chinese (Simplified)">Chinese</option>
+                </select>
+                <button id="captureTranslateBtn" class="subtle-button" type="button">Translate</button>
+              </div>
+
+              <div class="capture-ocr-body">
+                <div class="capture-preview-pane">
+                  <div class="capture-pane-heading">
+                    <span>Screenshot Preview</span>
+                    <span id="capturePreviewDims" class="capture-submeta">No capture yet</span>
+                  </div>
+                  <div id="capturePreviewBox" class="capture-preview-box">
+                    <p class="capture-empty-note">Click <strong>Capture Full Page</strong> or <strong>Extract Text</strong> to analyze the active tab.</p>
+                    <img id="capturePreviewImg" alt="Full-page screenshot preview" hidden />
+                  </div>
+                </div>
+
+                <div class="capture-results-pane">
+                  <div class="capture-result-tabs" role="tablist" aria-label="Extracted page views">
+                    <button class="capture-result-tab active" type="button" data-capture-tab="text" role="tab" aria-selected="true">Extracted Text</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="ocr" role="tab" aria-selected="false">OCR &amp; Boxes</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="tables" role="tab" aria-selected="false">Tables (CSV)</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="outline" role="tab" aria-selected="false">Links &amp; Headings</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="search" role="tab" aria-selected="false">Search</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="ai" role="tab" aria-selected="false">AI Insights</button>
+                    <button id="captureCopyTextBtn" class="subtle-button capture-copy-btn" type="button" disabled>Copy Text</button>
+                  </div>
+
+                  <div id="captureTabText" class="capture-tab-view active">
+                    <textarea id="captureTextOutput" class="capture-text-output" readonly placeholder="Extracted page text will appear here..."></textarea>
+                  </div>
+                  <div id="captureTabOcr" class="capture-tab-view" hidden>
+                    <div id="captureOcrOutput" class="capture-structured-output"><p class="capture-empty-note">Run OCR or hybrid extraction on an image-heavy or scanned page to see bounding boxes and layout analysis.</p></div>
+                  </div>
+                  <div id="captureTabTables" class="capture-tab-view" hidden>
+                    <div id="captureTablesOutput" class="capture-structured-output"><p class="capture-empty-note">No tables extracted yet.</p></div>
+                  </div>
+                  <div id="captureTabOutline" class="capture-tab-view" hidden>
+                    <div id="captureOutlineOutput" class="capture-structured-output"><p class="capture-empty-note">Headings and important links will appear here after extraction.</p></div>
+                  </div>
+                  <div id="captureTabSearch" class="capture-tab-view" hidden>
+                    <div id="captureSearchOutput" class="capture-structured-output"><p class="capture-empty-note">Enter a keyword above and click <strong>Search Page</strong>.</p></div>
+                  </div>
+                  <div id="captureTabAi" class="capture-tab-view" hidden>
+                    <div id="captureAiOutput" class="capture-structured-output"><p class="capture-empty-note">Use <strong>Ask Jarvis</strong>, <strong>Summarize Page</strong>, <strong>Translate</strong>, <strong>Explain</strong>, or <strong>Notes</strong> to analyze the extracted page locally.</p></div>
+                  </div>
+                </div>
+              </div>
+            </section>
             <div id="layout" class="browser-layout">
               <div id="browser" aria-label="Browser content"></div>
               <aside id="browserAssistantPanel" class="browser-assistant-panel" aria-label="Ask Jarvis" aria-hidden="true" inert>

@@ -13,7 +13,7 @@
 //
 //==========================================================
 
-const { app, BrowserWindow, ipcMain, Menu, net, powerMonitor, safeStorage, shell, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell, session } = require("electron");
 const path = require("path");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
@@ -21,9 +21,11 @@ const https = require("node:https");
 const { isIP } = require("node:net");
 const TabManager = require("./tab-manager.js");
 const { detectCurrentNetwork } = require("./network-monitor.js");
+const { PageIntelligenceService } = require("./capture/intelligence-service.js");
 
 let win;
 let tabManager;
+let pageIntelService;
 let officeTimerServicePromise = null;
 let networkWatchTimer = null;
 let lastNetworkSignature = "";
@@ -464,6 +466,7 @@ ipcMain.handle("tab-create", async (_, url, options = true) => {
 
 ipcMain.handle("tab-close", async (_, tabId) => {
   if (!tabManager) return false;
+  await pageIntelService?.cleanupPrivateTab(tabId);
   const success = tabManager.closeTab(tabId);
   await updateBounds();
   return success;
@@ -1107,6 +1110,83 @@ ipcMain.handle("office-timer:save-day", async (_, dateStr, payload) => {
   return await svc.saveOfficeAttendance(dateStr, payload);
 });
 
+function assertDashboardIpcCaller(event) {
+  if (
+    !win ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== event.sender.mainFrame
+  ) {
+    throw new Error("Capture and OCR APIs are only permitted from the browser shell.");
+  }
+}
+
+function getPageIntelService() {
+  if (!pageIntelService) {
+    pageIntelService = new PageIntelligenceService({
+      app,
+      dialog,
+      onProgress: (payload) => {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send("capture-progress", payload);
+        }
+      },
+    });
+  }
+  return pageIntelService;
+}
+
+ipcMain.handle("capture:full-page", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  const contents = tabManager?.getActiveWebContents();
+  const activeTab = tabManager?.getActiveTab() || {};
+  return await getPageIntelService().captureFullPage(contents, activeTab, options || {});
+});
+
+ipcMain.handle("capture:extract-page", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  const contents = tabManager?.getActiveWebContents();
+  const activeTab = tabManager?.getActiveTab() || {};
+  return await getPageIntelService().extractPage(contents, activeTab, options || {});
+});
+
+ipcMain.handle("capture:run-ocr", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  const contents = tabManager?.getActiveWebContents();
+  const activeTab = tabManager?.getActiveTab() || {};
+  return await getPageIntelService().runOcr(contents, activeTab, options || {});
+});
+
+ipcMain.handle("capture:cancel", async (event, jobId = null) => {
+  assertDashboardIpcCaller(event);
+  return getPageIntelService().cancelJob(jobId);
+});
+
+ipcMain.handle("capture:get-state", async (event) => {
+  assertDashboardIpcCaller(event);
+  return getPageIntelService().getSafeRendererState();
+});
+
+ipcMain.handle("capture:clear", async (event) => {
+  assertDashboardIpcCaller(event);
+  return await getPageIntelService().clearCapture();
+});
+
+ipcMain.handle("capture:save-screenshot", async (event) => {
+  assertDashboardIpcCaller(event);
+  return await getPageIntelService().saveScreenshot(win);
+});
+
+ipcMain.handle("capture:export-text", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  return await getPageIntelService().exportText(win, options || {});
+});
+
+ipcMain.handle("capture:export-csv", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  return await getPageIntelService().exportCsv(win, options || {});
+});
+
 /* ---------------------------------------------------- */
 /* App Lifecycle                                        */
 /* ---------------------------------------------------- */
@@ -1135,4 +1215,8 @@ app.on("window-all-closed", () => {
     networkWatchTimer = null;
   }
   app.quit();
+});
+
+app.on("will-quit", () => {
+  pageIntelService?.dispose().catch(() => {});
 });

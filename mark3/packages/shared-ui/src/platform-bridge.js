@@ -34,6 +34,30 @@ function createWebFallbackAdapters() {
     storage,
     secureStorage: storage,
     downloads: null,
+    files: {
+      async saveText({ filename = "jarvis-export.txt", content = "", mimeType = "text/plain;charset=utf-8" } = {}) {
+        const blob = new Blob([String(content || "")], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return { saved: true, filename };
+      },
+      async saveDataUrl({ filename = "jarvis-capture.jpg", dataUrl = "" } = {}) {
+        if (!dataUrl) throw new Error("No image data available to export.");
+        const link = document.createElement("a");
+        link.href = dataUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        return { saved: true, filename };
+      },
+    },
     notifications: {
       async requestPermission() {
         if (!("Notification" in window)) return "denied";

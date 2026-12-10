@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { App } from "@capacitor/app";
+import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { Geolocation } from "@capacitor/geolocation";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { Network } from "@capacitor/network";
@@ -146,7 +147,23 @@ export function createCapacitorPlatformAdapters() {
     },
     async executeScript(script) {
       const res = await JarvisBrowserEngine.executeScript({ script: String(script || "") });
-      return res?.result ?? null;
+      const raw = res?.result ?? null;
+      if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed === "null" || trimmed === "undefined") return null;
+        try {
+          return JSON.parse(trimmed);
+        } catch {
+          return raw;
+        }
+      }
+      return raw;
+    },
+    async captureSnapshot(options = {}) {
+      return await JarvisBrowserEngine.captureSnapshot({
+        quality: options.quality ?? 80,
+        maxWidth: options.maxWidth ?? 1200,
+      });
     },
     async setSettings(settingsPatch) {
       await JarvisBrowserEngine.applySettings({
@@ -297,6 +314,42 @@ export function createCapacitorPlatformAdapters() {
     },
   };
 
+  const files = {
+    async saveText({ filename = "jarvis-export.txt", content = "" } = {}) {
+      const safeName = String(filename || "jarvis-export.txt").replace(/[^a-z0-9._-]+/gi, "-");
+      const written = await Filesystem.writeFile({
+        path: safeName,
+        data: String(content || ""),
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+      });
+      await Share.share({
+        title: safeName,
+        url: written.uri,
+        dialogTitle: `Export ${safeName}`,
+      });
+      return { saved: true, filename: safeName };
+    },
+    async saveDataUrl({ filename = "jarvis-capture.jpg", dataUrl = "" } = {}) {
+      const safeName = String(filename || "jarvis-capture.jpg").replace(/[^a-z0-9._-]+/gi, "-");
+      const base64 = String(dataUrl || "").replace(/^data:[^;]+;base64,/, "");
+      if (!base64) {
+        throw new Error("No image data available to export.");
+      }
+      const written = await Filesystem.writeFile({
+        path: safeName,
+        data: base64,
+        directory: Directory.Cache,
+      });
+      await Share.share({
+        title: safeName,
+        url: written.uri,
+        dialogTitle: `Save ${safeName}`,
+      });
+      return { saved: true, filename: safeName };
+    },
+  };
+
   const lifecycle = {
     onBackButton(handler) {
       const handlePromise = App.addListener("backButton", handler);
@@ -324,6 +377,7 @@ export function createCapacitorPlatformAdapters() {
     geolocation,
     network,
     share,
+    files,
     lifecycle,
     updater: JarvisBundleUpdater,
   };

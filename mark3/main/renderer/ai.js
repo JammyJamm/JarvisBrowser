@@ -778,6 +778,11 @@
         agentCard.header.querySelector(".agent-title").innerText = "Planning task...";
       }
 
+      const pageContext =
+        typeof window.getJarvisPageContextForAI === "function"
+          ? window.getJarvisPageContextForAI(currentUrl)
+          : null;
+
       const res = await fetch(`${getBackendUrl()}/run`, {
         method: "POST",
         signal: activeAbortController.signal,
@@ -787,6 +792,7 @@
           currentUrl,
           tabId: currentTabId,
           conversationHistory: priorConversation,
+          ...(pageContext ? { pageContext } : {}),
         }),
       });
 
