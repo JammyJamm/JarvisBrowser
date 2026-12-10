@@ -929,6 +929,12 @@
       if (methodName === "saveConfig") return await window.officeTimerAPI.saveConfig(body);
       return await window.officeTimerAPI[methodName]();
     }
+    if (!window.electronAPI) {
+      return {
+        success: false,
+        error: "Office timer sync is only available in the desktop app.",
+      };
+    }
     try {
       const res = await fetch(`${OFFICE_API_BASE}${httpPath}`, {
         method: httpMethod,

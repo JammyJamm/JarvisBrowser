@@ -12,7 +12,7 @@ function copyIconsPlugin() {
     name: "copy-feather-icons",
     writeBundle() {
       const srcDir = path.join(rendererRoot, "icon");
-      const destDir = path.join(outDir, "icon");
+      const destDir = path.join(outDir, "assets", "icon");
       if (!fs.existsSync(srcDir)) return;
       fs.mkdirSync(destDir, { recursive: true });
       for (const file of fs.readdirSync(srcDir)) {
