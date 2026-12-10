@@ -164,14 +164,26 @@
 
   async function loadSavedHomeLocation() {
     const input = document.getElementById("trafficTo");
-    try {
-      const savedHome = await window.electronAPI.getSavedHomeLocation();
-      input.value = savedHome.label;
-      input.dataset.savedLabel = savedHome.label;
-      input.dataset.savedDestination = savedHome.destination;
+    if (window.electronAPI?.getSavedHomeLocation) {
+      try {
+        const savedHome = await window.electronAPI.getSavedHomeLocation();
+        input.value = savedHome.label;
+        input.dataset.savedLabel = savedHome.label;
+        input.dataset.savedDestination = savedHome.destination;
+        savedHomeDestinationUnavailable = false;
+        updateTrafficFormState();
+        return;
+      } catch (error) {
+        console.error("Unable to load the saved home link:", error);
+      }
+    }
+    const localSaved = localStorage.getItem("jarvis.traffic.savedDestination");
+    if (localSaved) {
+      input.value = "Saved home";
+      input.dataset.savedLabel = "Saved home";
+      input.dataset.savedDestination = localSaved;
       savedHomeDestinationUnavailable = false;
-    } catch (error) {
-      console.error("Unable to load the saved Bangalore home link:", error);
+    } else {
       input.placeholder = "Enter a destination";
       savedHomeDestinationUnavailable = true;
     }
@@ -187,21 +199,23 @@
     }
 
     if (isGoogleMapsShortLink(destination)) {
-      const status = document.getElementById("trafficStatus");
-      const button = document.getElementById("trafficRouteButton");
-      status.textContent = "Resolving your saved home map pin…";
-      button.disabled = true;
-      try {
-        destination = await window.electronAPI.resolveTrafficDestination(
-          destination,
-        );
-        button.disabled = false;
-      } catch (error) {
-        console.error("Unable to resolve the saved home map pin:", error);
-        status.textContent =
-          "Google Maps couldn't resolve the saved pin on this network. Check DNS access or enter the full street address.";
-        button.disabled = false;
-        return;
+      if (window.electronAPI?.resolveTrafficDestination) {
+        const status = document.getElementById("trafficStatus");
+        const button = document.getElementById("trafficRouteButton");
+        status.textContent = "Resolving your saved home map pin…";
+        button.disabled = true;
+        try {
+          destination = await window.electronAPI.resolveTrafficDestination(
+            destination,
+          );
+          button.disabled = false;
+        } catch (error) {
+          console.error("Unable to resolve the saved home map pin:", error);
+          status.textContent =
+            "Google Maps couldn't resolve the saved pin on this network. Check DNS access or enter the full street address.";
+          button.disabled = false;
+          return;
+        }
       }
     }
 
@@ -316,9 +330,14 @@
       timezone: "auto",
     });
 
+    const reverseGeocodeFn =
+      window.jarvisCore?.adapters?.geolocation?.reverseGeocode ||
+      window.electronAPI?.reverseGeocode;
     const [weatherResult, placeResult] = await Promise.allSettled([
       fetch(weatherUrl),
-      window.electronAPI.reverseGeocode(latitude, longitude),
+      typeof reverseGeocodeFn === "function"
+        ? reverseGeocodeFn(latitude, longitude)
+        : Promise.reject(new Error("Reverse geocode unavailable.")),
     ]);
     if (weatherResult.status === "rejected") throw weatherResult.reason;
     const weatherResponse = weatherResult.value;
@@ -403,7 +422,9 @@
     const button = document.getElementById("climateLocationButton");
     const status = document.getElementById("climateStatus");
     const trafficFrom = document.getElementById("trafficFrom");
-    if (!navigator.geolocation) {
+
+    const nativeGeo = window.jarvisCore?.adapters?.geolocation;
+    if (!nativeGeo && !navigator.geolocation) {
       status.textContent = "Location services are not available in this app.";
       currentLocationCoordinates = null;
       trafficFrom.value = "Location unavailable";
@@ -417,43 +438,53 @@
     button.disabled = true;
     button.textContent = "Finding your location…";
     status.textContent = "Waiting for location permission…";
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        currentLocationCoordinates = {
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        };
-        trafficFrom.value = "Current location";
-        updateTrafficFormState();
-        status.textContent = "Getting local weather…";
-        try {
-          await loadLocalClimate(position);
-        } catch (error) {
-          console.error("Unable to load local climate:", error);
-          status.textContent =
-            "Couldn't load local weather. Check your connection and try again.";
-        } finally {
-          button.disabled = false;
-          button.textContent = "Refresh location";
-        }
-      },
-      (error) => {
-        console.error("Unable to read current location:", error);
-        const messages = {
-          1: "Location access was denied. Allow it in your app settings and try again.",
-          2: "Your location is currently unavailable. Check your device location settings.",
-          3: "Location lookup timed out. Please try again.",
-        };
+
+    const onSuccess = async (position) => {
+      currentLocationCoordinates = {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      };
+      trafficFrom.value = "Current location";
+      updateTrafficFormState();
+      status.textContent = "Getting local weather…";
+      try {
+        await loadLocalClimate(position);
+      } catch (error) {
+        console.error("Unable to load local climate:", error);
         status.textContent =
-          messages[error.code] || "Couldn't get your location. Please try again.";
-        currentLocationCoordinates = null;
-        trafficFrom.value = "Location unavailable";
-        updateTrafficFormState();
+          "Couldn't load local weather. Check your connection and try again.";
+      } finally {
         button.disabled = false;
-        button.textContent = "Retry location";
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
-    );
+        button.textContent = "Refresh location";
+      }
+    };
+
+    const onError = (error) => {
+      console.error("Unable to read current location:", error);
+      const messages = {
+        1: "Location access was denied. Allow it in your app settings and try again.",
+        2: "Your location is currently unavailable. Check your device location settings.",
+        3: "Location lookup timed out. Please try again.",
+      };
+      status.textContent =
+        messages[error?.code] || error?.message || "Couldn't get your location. Please try again.";
+      currentLocationCoordinates = null;
+      trafficFrom.value = "Location unavailable";
+      updateTrafficFormState();
+      button.disabled = false;
+      button.textContent = "Retry location";
+    };
+
+    if (nativeGeo?.getCurrentPosition) {
+      nativeGeo.getCurrentPosition().then(onSuccess).catch(onError);
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(onSuccess, onError, {
+      enableHighAccuracy: true,
+      maximumAge: 0,
+      timeout: 20000,
+    });
   }
 
   function updateTopbarDateTime() {
@@ -1092,6 +1123,15 @@
   }
 
   async function refreshOfficeNetwork() {
+    if (window.jarvisCore?.adapters?.network?.getCurrentNetwork) {
+      try {
+        const net = await window.jarvisCore.adapters.network.getCurrentNetwork();
+        handleOfficeNetworkUpdate(net);
+        return net;
+      } catch (err) {
+        console.error("Failed to detect mobile network:", err);
+      }
+    }
     if (window.officeTimerAPI?.getNetwork) {
       try {
         const net = await window.officeTimerAPI.getNetwork();
@@ -1529,9 +1569,16 @@
 
     if (name === "browser") {
       renderTabs();
-      const currentUrl = activeTab()?.url;
+      const currentUrl = window.jarvisCore?.tabStore?.getActiveTab?.()?.url || activeTab()?.url;
       if (currentUrl) document.getElementById("url").value = currentUrl;
       updateBookmarkButton();
+    }
+
+    if (typeof window.browserAPI?.setViewVisible === "function") {
+      window.browserAPI.setViewVisible(name === "browser").catch(() => {});
+    }
+    if (window.jarvisCore?.tabStore) {
+      window.jarvisCore.tabStore.setVisible(name === "browser").catch(() => {});
     }
 
     if (name === "dashboard") renderHome();
@@ -1637,37 +1684,33 @@
       window.electronAPI.resizeBrowser().catch((error) => {
         console.error("Unable to resize the browser view:", error);
       });
+      return;
+    }
+    if (window.jarvisCore?.isCapacitor && window.jarvisCore?.tabStore) {
+      const el = document.getElementById("browser");
+      if (el && document.body.dataset.page === "browser") {
+        const r = el.getBoundingClientRect();
+        window.jarvisCore.tabStore
+          .setViewportBounds({
+            x: Math.round(r.left),
+            y: Math.round(r.top),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          })
+          .catch(() => {});
+      }
     }
   }
 
   function renderTabs() {
-    const container = document.getElementById("tabs");
-    container.replaceChildren();
-
-    store.tabs.forEach((tab, index) => {
-      const tabButton = makeElement("div", "browser-tab");
-      tabButton.setAttribute("role", "tab");
-      tabButton.setAttribute("aria-selected", String(index === store.activeTab));
-      tabButton.tabIndex = index === store.activeTab ? 0 : -1;
-      tabButton.classList.toggle("active", index === store.activeTab);
-
-      const label = makeElement(
-        "button",
-        "browser-tab-label",
-        getSiteLabel(tab.url),
-      );
-      label.type = "button";
-      label.addEventListener("click", () => activateTab(index));
-      const close = makeElement("button", "browser-tab-close");
-      close.type = "button";
-      close.setAttribute("aria-label", `Close ${getSiteLabel(tab.url)}`);
-      close.tabIndex = -1;
-      close.append(makeFeatherIcon("x"));
-
-      tabButton.append(label, close);
-      close.addEventListener("click", () => closeTab(index));
-      container.append(tabButton);
-    });
+    // Unified tab bar rendering is owned by tabs.js + TabStore
+    if (window.tabsController && window.jarvisCore?.tabStore) {
+      const tabs = window.jarvisCore.tabStore.getTabs();
+      const active = window.jarvisCore.tabStore.getActiveTab();
+      if (tabs.length) {
+        window.tabsController.renderTabs(tabs, active?.id || tabs[0].id);
+      }
+    }
   }
 
   function getSiteLabel(url) {
@@ -1692,62 +1735,49 @@
     }
   }
 
-  function openTab(url = "https://example.com") {
-    store.tabs.push({ id: String(Date.now()), url });
-    store.activeTab = store.tabs.length - 1;
-    persistTabs();
-    renderTabs();
+  async function openTab(url = null, { isPrivate = false } = {}) {
+    const target =
+      url || (await window.jarvisCore?.settings?.get?.("homepage")) || "https://example.com";
     setPage("browser");
-    navigateTo(url);
+    if (window.browserAPI?.createTab) {
+      await window.browserAPI.createTab(target, { makeActive: true, isPrivate });
+    }
   }
 
-  function activateTab(index) {
-    if (index < 0 || index >= store.tabs.length) return;
-    store.activeTab = index;
-    persistTabs();
-    renderTabs();
-    setPage("browser");
-    navigateTo(activeTab().url);
+  async function closeTab(tabId) {
+    const id = tabId || window.tabsController?.getActiveTabId?.();
+    if (id && window.browserAPI?.closeTab) {
+      await window.browserAPI.closeTab(id);
+    }
   }
 
-  function closeTab(index) {
-    const closingActive = index === store.activeTab;
-    store.tabs.splice(index, 1);
-    if (!store.tabs.length) {
-      store.tabs.push({ id: String(Date.now()), url: "https://example.com" });
-      store.activeTab = 0;
-      persistTabs();
-      renderTabs();
-      navigateTo(activeTab().url);
+  async function recordVisit(url, details = {}) {
+    if (!validWebUrl(url)) return;
+    if (details?.isPrivate) {
+      const input = document.getElementById("url");
+      if (input && document.activeElement !== input) input.value = url;
+      updateBookmarkButton();
       return;
     }
 
-    if (index < store.activeTab) store.activeTab -= 1;
-    else if (closingActive) {
-      store.activeTab = Math.min(index, store.tabs.length - 1);
+    if (window.jarvisCore?.history) {
+      await window.jarvisCore.history.recordVisit({
+        url,
+        title: details?.title || "",
+        isPrivate: false,
+      });
+      store.history = window.jarvisCore.history.getAll();
+    } else {
+      const mostRecent = store.history[0];
+      if (mostRecent?.url !== url) {
+        store.history.unshift({ url, visitedAt: Date.now() });
+        store.history = store.history.slice(0, 100);
+        save(keys.history, store.history);
+      }
     }
 
-    persistTabs();
-    renderTabs();
-    if (closingActive) {
-      navigateTo(activeTab().url);
-    }
-  }
-
-  function recordVisit(url) {
-    if (!validWebUrl(url)) return;
-    const mostRecent = store.history[0];
-    if (mostRecent?.url !== url) {
-      store.history.unshift({ url, visitedAt: Date.now() });
-      store.history = store.history.slice(0, 100);
-      save(keys.history, store.history);
-    }
-
-    if (activeTab()) activeTab().url = url;
-    persistTabs();
     const input = document.getElementById("url");
-    if (input) input.value = url;
-    renderTabs();
+    if (input && document.activeElement !== input) input.value = url;
     updateBookmarkButton();
     renderHome();
   }
@@ -2148,6 +2178,7 @@
     document.getElementById("utilityPanelTitle").textContent = title;
     document.getElementById("browserUtilityContent").replaceChildren(content);
     document.getElementById("browserUtilityPanel").hidden = false;
+    requestAnimationFrame(resizeBrowserHost);
   }
 
   function renderUtilitySites(items, emptyMessage) {
@@ -2175,24 +2206,112 @@
     return list;
   }
 
-  function openBrowserTool(tool) {
+  function renderDownloadsUtility() {
+    const dlManager = window.jarvisCore?.downloads;
+    const items = dlManager ? dlManager.getAll() : [];
+    const wrap = makeElement("div", "downloads-utility");
+    if (!items.length) {
+      showEmpty(wrap, "No downloads yet. Files you download will appear here.");
+      return wrap;
+    }
+
+    const toolbar = makeElement("div", "downloads-toolbar");
+    const clearBtn = makeElement("button", "subtle-button", "Clear completed");
+    clearBtn.type = "button";
+    clearBtn.addEventListener("click", async () => {
+      await dlManager.clearCompleted();
+      showUtility("Downloads", renderDownloadsUtility());
+    });
+    toolbar.append(clearBtn);
+    wrap.append(toolbar);
+
+    const list = makeElement("div", "site-list");
+    items.slice(0, 20).forEach((item) => {
+      const row = makeElement("div", "site-row download-row");
+      const info = makeElement("span");
+      const progress =
+        item.totalBytes > 0
+          ? `${Math.round((item.receivedBytes / item.totalBytes) * 100)}%`
+          : `${Math.round(item.receivedBytes / 1024)} KB`;
+      const meta =
+        item.state === "in_progress"
+          ? `Downloading (${progress})`
+          : item.state === "completed"
+            ? `Completed${item.isPrivate ? " (Private)" : ""}`
+            : item.state;
+      info.append(makeElement("strong", "", item.filename), makeElement("small", "", meta));
+
+      const actionBtn = makeElement(
+        "button",
+        "site-open-button",
+        item.state === "in_progress" ? "Cancel" : "Open",
+      );
+      actionBtn.type = "button";
+      actionBtn.disabled = item.state === "cancelled" || item.state === "failed";
+      actionBtn.addEventListener("click", async () => {
+        if (item.state === "in_progress") {
+          await dlManager.cancel(item.id);
+        } else {
+          await dlManager.open(item.id);
+        }
+        showUtility("Downloads", renderDownloadsUtility());
+      });
+      row.append(info, actionBtn);
+      list.append(row);
+    });
+    wrap.append(list);
+    return wrap;
+  }
+
+  async function openBrowserSettingsDialog() {
+    const dialog = document.getElementById("browserSettingsDialog");
+    if (!dialog) return;
+    const settingsMgr = window.jarvisCore?.settings;
+    const values = settingsMgr ? await settingsMgr.getAll() : {};
+
+    document.getElementById("settingSearchEngine").value = values.defaultSearchEngine || "google";
+    document.getElementById("settingCustomSearchUrl").value = values.customSearchUrl || "";
+    document.getElementById("settingCustomSearchField").hidden =
+      (values.defaultSearchEngine || "google") !== "custom";
+    document.getElementById("settingHomepage").value = values.homepage || "https://example.com";
+    document.getElementById("settingTheme").value = values.theme || "light";
+    document.getElementById("settingJsEnabled").checked = values.javascriptEnabled !== false;
+    document.getElementById("settingBlockPopups").checked = values.blockPopups !== false;
+    document.getElementById("settingHttpsOnly").checked = Boolean(values.httpsOnlyMode);
+    document.getElementById("settingSafeBrowsing").checked = values.safeBrowsingEnabled !== false;
+    document.getElementById("settingAiBackendUrl").value = values.aiBackendUrl || "http://localhost:9000";
+    document.getElementById("settingAiAuthToken").value = values.aiAuthToken || "";
+
+    dialog.showModal();
+  }
+
+  async function openBrowserTool(tool) {
     if (tool === "bookmark") {
       const url = document.getElementById("url").value.trim();
       if (!validWebUrl(url)) return;
-      const existing = store.bookmarks.findIndex((item) => item.url === url);
-      if (existing >= 0) store.bookmarks.splice(existing, 1);
-      else store.bookmarks.unshift({ url, savedAt: Date.now() });
-      save(keys.bookmarks, store.bookmarks);
+      if (window.jarvisCore?.bookmarks) {
+        const activeTab = window.jarvisCore.tabStore?.getActiveTab?.();
+        await window.jarvisCore.bookmarks.toggle({ url, title: activeTab?.title || "" });
+        store.bookmarks = window.jarvisCore.bookmarks.getAll();
+      } else {
+        const existing = store.bookmarks.findIndex((item) => item.url === url);
+        if (existing >= 0) store.bookmarks.splice(existing, 1);
+        else store.bookmarks.unshift({ url, savedAt: Date.now() });
+        save(keys.bookmarks, store.bookmarks);
+      }
       renderHome();
       updateBookmarkButton();
       return;
     }
 
     if (tool === "history") {
+      const items = window.jarvisCore?.history
+        ? window.jarvisCore.history.getAll(25)
+        : store.history.slice(0, 15);
       showUtility(
         "Browsing history",
         renderUtilitySites(
-          store.history.slice(0, 15),
+          items,
           "Your recent browsing history will appear here.",
         ),
       );
@@ -2200,32 +2319,26 @@
     }
 
     if (tool === "downloads") {
-      const message = makeElement(
-        "div",
-        "empty-state",
-        "Downloads are not connected in this version of Jarvis.",
-      );
-      showUtility("Downloads", message);
+      showUtility("Downloads", renderDownloadsUtility());
       return;
     }
 
     if (tool === "private") {
-      showUtility(
-        "Private browsing",
-        makeElement(
-          "div",
-          "empty-state",
-          "Private sessions are not configured. This browser uses the existing standard Electron session.",
-        ),
-      );
+      await openTab(null, { isPrivate: true });
+      return;
+    }
+
+    if (tool === "settings") {
+      await openBrowserSettingsDialog();
     }
   }
 
   function updateBookmarkButton() {
     const button = document.querySelector('[data-browser-tool="bookmark"]');
-    const isSaved = store.bookmarks.some(
-      (item) => item.url === document.getElementById("url").value,
-    );
+    const currentUrl = document.getElementById("url").value;
+    const isSaved = window.jarvisCore?.bookmarks
+      ? window.jarvisCore.bookmarks.isBookmarked(currentUrl)
+      : store.bookmarks.some((item) => item.url === currentUrl);
     button.setAttribute("aria-pressed", String(isSaved));
     button.setAttribute("aria-label", isSaved ? "Remove saved page" : "Save page");
     button.title = isSaved ? "Remove saved page" : "Save page";
@@ -2239,6 +2352,7 @@
       initializeFeatherIcons(themeButton.parentElement);
     }
     save(keys.theme, theme);
+    window.jarvisCore?.settings?.set?.("theme", theme).catch(() => {});
   }
 
   function setWaterCount(delta) {
@@ -2281,6 +2395,15 @@
   }
 
   async function enableReminders() {
+    const nativeNotif = window.jarvisCore?.adapters?.notifications;
+    if (nativeNotif) {
+      const perm = await nativeNotif.requestPermission();
+      store.remindersEnabled = perm === "granted";
+      save(keys.reminders, store.remindersEnabled);
+      renderCalendar();
+      return;
+    }
+
     if (!("Notification" in window)) {
       document.getElementById("reminderStatus").textContent =
         "Desktop notifications are unavailable";
@@ -2592,9 +2715,7 @@
       button.addEventListener("click", () => navigateTo(button.dataset.url));
     });
 
-    document.getElementById("newTabButton").addEventListener("click", () => {
-      openTab();
-    });
+    // #newTabButton click is handled cleanly by tabs.js
 
     document.querySelectorAll("[data-browser-tool]").forEach((button) => {
       button.addEventListener("click", () =>
@@ -2602,10 +2723,57 @@
       );
     });
 
+    document.getElementById("settingSearchEngine")?.addEventListener("change", (event) => {
+      document.getElementById("settingCustomSearchField").hidden =
+        event.target.value !== "custom";
+    });
+
+    document.querySelectorAll('[data-action="close-settings-dialog"]').forEach((button) => {
+      button.addEventListener("click", () => {
+        document.getElementById("browserSettingsDialog")?.close();
+      });
+    });
+
+    document.getElementById("clearHistoryBtn")?.addEventListener("click", async () => {
+      if (window.jarvisCore?.history) {
+        await window.jarvisCore.history.clear();
+      }
+      store.history = [];
+      save(keys.history, store.history);
+      renderHome();
+      document.getElementById("browserSettingsDialog")?.close();
+    });
+
+    document.getElementById("browserSettingsForm")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const settingsMgr = window.jarvisCore?.settings;
+      const patch = {
+        defaultSearchEngine: document.getElementById("settingSearchEngine").value,
+        customSearchUrl: document.getElementById("settingCustomSearchUrl").value.trim(),
+        homepage: document.getElementById("settingHomepage").value.trim() || "https://example.com",
+        theme: document.getElementById("settingTheme").value === "dark" ? "dark" : "light",
+        javascriptEnabled: document.getElementById("settingJsEnabled").checked,
+        blockPopups: document.getElementById("settingBlockPopups").checked,
+        httpsOnlyMode: document.getElementById("settingHttpsOnly").checked,
+        safeBrowsingEnabled: document.getElementById("settingSafeBrowsing").checked,
+        aiBackendUrl: document.getElementById("settingAiBackendUrl").value.trim() || "http://localhost:9000",
+        aiAuthToken: document.getElementById("settingAiAuthToken").value,
+      };
+      if (settingsMgr) {
+        await settingsMgr.update(patch);
+      }
+      updateTheme(patch.theme);
+      if (window.jarvisCore?.adapters?.engine?.setSettings) {
+        await window.jarvisCore.adapters.engine.setSettings(patch);
+      }
+      document.getElementById("browserSettingsDialog")?.close();
+    });
+
     document
       .querySelector('[data-action="close-utility"]')
       .addEventListener("click", () => {
         document.getElementById("browserUtilityPanel").hidden = true;
+        requestAnimationFrame(resizeBrowserHost);
       });
 
     document
@@ -2851,22 +3019,6 @@
           document.getElementById("dashboardSearch").focus();
         }
       }
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === "t" &&
-        document.body.dataset.page === "browser"
-      ) {
-        event.preventDefault();
-        openTab();
-      }
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === "w" &&
-        document.body.dataset.page === "browser"
-      ) {
-        event.preventDefault();
-        closeTab(store.activeTab);
-      }
     });
 
     window.addEventListener("resize", resizeBrowserHost);
@@ -2918,15 +3070,73 @@
       });
     });
 
-    if (window.browserAPI?.onURLChanged) {
+    let urlChangedBound = false;
+    const bindUrlChanged = () => {
+      if (urlChangedBound || !window.browserAPI?.onURLChanged) return;
+      urlChangedBound = true;
       window.browserAPI.onURLChanged(recordVisit);
+    };
+    bindUrlChanged();
+
+    const bindJarvisCoreSubscriptions = (core) => {
+      if (!core) return;
+      bindUrlChanged();
+      if (core.bookmarks) {
+        store.bookmarks = core.bookmarks.getAll();
+        core.bookmarks.subscribe((items) => {
+          store.bookmarks = items;
+          renderHome();
+          updateBookmarkButton();
+        });
+      }
+      if (core.history) {
+        store.history = core.history.getAll();
+        core.history.subscribe((items) => {
+          store.history = items;
+          renderHome();
+        });
+      }
+      if (core.downloads) {
+        core.downloads.subscribe(() => {
+          const panel = document.getElementById("browserUtilityPanel");
+          const title = document.getElementById("utilityPanelTitle")?.textContent;
+          if (panel && !panel.hidden && title === "Downloads") {
+            showUtility("Downloads", renderDownloadsUtility());
+          }
+        });
+      }
+      if (core.adapters?.lifecycle?.onBackButton) {
+        core.adapters.lifecycle.onBackButton(async ({ canGoBack }) => {
+          if (document.body.dataset.page === "browser") {
+            const active = core.tabStore?.getActiveTab?.();
+            if (active?.canGoBack) {
+              await core.tabStore.back();
+              return;
+            }
+            setPage("dashboard");
+            return;
+          }
+          if (!canGoBack) {
+            setPage("dashboard");
+          }
+        });
+      }
+      const theme = core.settings?.getAllSync?.()?.theme;
+      if (theme === "dark" || theme === "light") updateTheme(theme);
+    };
+
+    if (window.jarvisCore) {
+      bindJarvisCoreSubscriptions(window.jarvisCore);
+    } else {
+      window.addEventListener("jarvis:ready", (e) => bindJarvisCoreSubscriptions(e.detail), { once: true });
     }
 
     const savedWater = Number(store.water[formatDateKey(new Date())] ?? 4);
     renderWaterCount(
       Math.max(0, Math.min(8, Number.isFinite(savedWater) ? savedWater : 4)),
     );
-    document.getElementById("url").value = activeTab().url;
+    document.getElementById("url").value =
+      window.jarvisCore?.tabStore?.getActiveTab?.()?.url || activeTab().url;
     renderTabs();
     renderHome();
     renderCalendar();

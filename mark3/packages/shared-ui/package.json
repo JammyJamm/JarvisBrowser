@@ -1,0 +1,10 @@
+{
+  "name": "@jarvis/shared-ui",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "src/platform-bridge.js",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  }
+}

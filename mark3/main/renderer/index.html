@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
 
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
     <title>Jarvis Browser</title>
 
@@ -128,9 +128,9 @@
               </section>
 
               <section class="dashboard-card climate-widget" data-card-key="climate">
-                <div class="card-heading"><div><p class="eyebrow">LOCAL CONDITIONS</p><h3>Weather near you</h3></div><button class="card-edit-button" type="button" data-action="hide-card" aria-label="Hide local weather card"><span class="feather-icon" data-feather="minus" aria-hidden="true"></span></button></div>
+                <div class="card-heading"><div><p class="eyebrow">LOCAL CONDITIONS</p><h3 class="card-heading-title"><span class="feather-icon" data-feather="cloud" aria-hidden="true"></span>Weather near you</h3></div><button class="card-edit-button" type="button" data-action="hide-card" aria-label="Hide local weather card"><span class="feather-icon" data-feather="minus" aria-hidden="true"></span></button></div>
                 <div id="climateOverview" class="climate-overview" hidden>
-                  <span id="climateIcon" class="climate-icon feather-icon" data-feather="cloud" aria-hidden="true"></span>
+                  <span class="climate-icon" aria-hidden="true"><span id="climateIcon" class="feather-icon" data-feather="cloud"></span></span>
                   <div><strong id="climateTemperature" class="climate-temperature"></strong><small id="climateCondition" class="climate-condition"></small></div>
                 </div>
                 <p id="climateLocation" class="climate-location" hidden></p>
@@ -146,7 +146,7 @@
               </section>
 
               <section class="dashboard-card traffic-widget" data-card-key="traffic">
-                <div class="card-heading"><div><p class="eyebrow">DRIVING</p><h3>Live traffic</h3></div><button class="card-edit-button" type="button" data-action="hide-card" aria-label="Hide live traffic card"><span class="feather-icon" data-feather="minus" aria-hidden="true"></span></button></div>
+                <div class="card-heading"><div><p class="eyebrow">DRIVING</p><h3 class="card-heading-title"><span class="feather-icon" data-feather="navigation" aria-hidden="true"></span>Live traffic</h3></div><button class="card-edit-button" type="button" data-action="hide-card" aria-label="Hide live traffic card"><span class="feather-icon" data-feather="minus" aria-hidden="true"></span></button></div>
                 <form id="trafficRouteForm" class="traffic-route-form">
                   <label class="form-field">From<input id="trafficFrom" type="text" value="Finding current location…" readonly /></label>
                   <label class="form-field">To<input id="trafficTo" type="text" maxlength="300" placeholder="Loading saved Bangalore home…" autocomplete="street-address" required /></label>
@@ -189,8 +189,11 @@
               <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="downloads" aria-label="Downloads" title="Downloads">
                 <span class="icon feather-icon" data-feather="download" aria-hidden="true"></span>
               </button>
-              <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="private" aria-label="Private browsing unavailable" aria-disabled="true" title="Private browsing unavailable">
+              <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="private" aria-label="New private tab" title="New private tab">
                 <span class="icon feather-icon" data-feather="eye-off" aria-hidden="true"></span>
+              </button>
+              <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="settings" aria-label="Browser settings" title="Browser settings">
+                <span class="icon feather-icon" data-feather="sliders" aria-hidden="true"></span>
               </button>
               <button id="newTabButton" class="toolbar-button new-tab-button" type="button" aria-label="New tab" title="New tab"><span class="feather-icon" data-feather="plus" aria-hidden="true"></span></button>
             </div>
@@ -484,6 +487,81 @@
         </div>
       </div>
     </dialog>
+
+    <dialog id="browserSettingsDialog" class="event-dialog settings-dialog">
+      <form id="browserSettingsForm" class="event-form">
+        <div class="event-form-header">
+          <h3>Browser Settings</h3>
+          <button class="icon-button" type="button" data-action="close-settings-dialog" aria-label="Close browser settings"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button>
+        </div>
+
+        <label class="form-field">
+          Default search engine
+          <select id="settingSearchEngine" name="defaultSearchEngine">
+            <option value="google">Google</option>
+            <option value="duckduckgo">DuckDuckGo</option>
+            <option value="bing">Bing</option>
+            <option value="brave">Brave Search</option>
+            <option value="ecosia">Ecosia</option>
+            <option value="custom">Custom URL ({query})</option>
+          </select>
+        </label>
+
+        <label class="form-field" id="settingCustomSearchField" hidden>
+          Custom search URL template
+          <input id="settingCustomSearchUrl" name="customSearchUrl" type="url" placeholder="https://example.com/search?q={query}" />
+        </label>
+
+        <label class="form-field">
+          Homepage
+          <input id="settingHomepage" name="homepage" type="url" placeholder="https://example.com" required />
+        </label>
+
+        <label class="form-field">
+          Theme
+          <select id="settingTheme" name="theme">
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+
+        <label class="checkbox-field">
+          <input id="settingJsEnabled" name="javascriptEnabled" type="checkbox" checked />
+          Enable JavaScript on websites
+        </label>
+
+        <label class="checkbox-field">
+          <input id="settingBlockPopups" name="blockPopups" type="checkbox" checked />
+          Block unexpected popups
+        </label>
+
+        <label class="checkbox-field">
+          <input id="settingHttpsOnly" name="httpsOnlyMode" type="checkbox" />
+          Prefer HTTPS connections (HTTPS-Only mode)
+        </label>
+
+        <label class="checkbox-field">
+          <input id="settingSafeBrowsing" name="safeBrowsingEnabled" type="checkbox" checked />
+          Block unsafe navigation schemes
+        </label>
+
+        <label class="form-field">
+          Jarvis AI Backend URL (Desktop local or HTTPS remote for mobile)
+          <input id="settingAiBackendUrl" name="aiBackendUrl" type="url" placeholder="http://localhost:9000" />
+        </label>
+
+        <label class="form-field">
+          Jarvis AI Auth Token (stored in OS secure storage)
+          <input id="settingAiAuthToken" name="aiAuthToken" type="password" autocomplete="off" placeholder="Optional bearer token" />
+        </label>
+
+        <div class="event-form-actions">
+          <button id="clearHistoryBtn" class="subtle-button delete-event" type="button">Clear History</button>
+          <button class="subtle-button" type="button" data-action="close-settings-dialog">Cancel</button>
+          <button class="primary-button" type="submit">Save Settings</button>
+        </div>
+      </form>
+    </dialog>
         </div>
       </main>
     </div>
@@ -533,9 +611,6 @@
         }
       });
     </script>
-    <script src="tabs.js"></script>
-    <script src="browser.js"></script>
-    <script src="dashboard.js"></script>
-    <script src="ai.js"></script>
+    <script type="module" src="./app-entry.js"></script>
   </body>
 </html>

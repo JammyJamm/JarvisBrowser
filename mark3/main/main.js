@@ -13,9 +13,10 @@
 //
 //==========================================================
 
-const { app, BrowserWindow, ipcMain, Menu, net, powerMonitor } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, net, powerMonitor, safeStorage, shell, session } = require("electron");
 const path = require("path");
 const fs = require("node:fs/promises");
+const fsSync = require("node:fs");
 const https = require("node:https");
 const { isIP } = require("node:net");
 const TabManager = require("./tab-manager.js");
@@ -27,6 +28,87 @@ let officeTimerServicePromise = null;
 let networkWatchTimer = null;
 let lastNetworkSignature = "";
 let lastReverseGeocodeRequestAt = 0;
+const activeDownloads = new Map();
+const pendingPermissions = new Map();
+const hookedSessions = new WeakSet();
+
+function resolveShellPath() {
+  const sharedDistPath = path.join(__dirname, "..", "packages", "shared-ui", "dist", "index.html");
+  if (fsSync.existsSync(sharedDistPath)) {
+    return sharedDistPath;
+  }
+  return path.join(__dirname, "renderer", "index.html");
+}
+
+function getSecureStorageFilePath() {
+  return path.join(app.getPath("userData"), "jarvis-secure-storage.json");
+}
+
+async function readSecureStorageMap() {
+  try {
+    const raw = await fs.readFile(getSecureStorageFilePath(), "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeSecureStorageMap(map) {
+  const filePath = getSecureStorageFilePath();
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, JSON.stringify(map, null, 2), "utf8");
+}
+
+function attachSessionHooks(targetSession, meta = { isPrivate: false }) {
+  if (!targetSession || hookedSessions.has(targetSession)) return;
+  hookedSessions.add(targetSession);
+
+  targetSession.on("will-download", (_event, item) => {
+    const id = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const startedAt = Date.now();
+    const record = {
+      id,
+      url: item.getURL(),
+      filename: item.getFilename(),
+      mimeType: item.getMimeType(),
+      totalBytes: item.getTotalBytes(),
+      receivedBytes: 0,
+      state: "in_progress",
+      savePath: "",
+      startedAt,
+      completedAt: null,
+      isPrivate: Boolean(meta.isPrivate),
+    };
+    activeDownloads.set(id, { item, record });
+
+    const emitUpdate = () => {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send("download-updated", { ...record });
+      }
+    };
+    emitUpdate();
+
+    item.on("updated", (_ev, state) => {
+      record.receivedBytes = item.getReceivedBytes();
+      record.totalBytes = item.getTotalBytes();
+      record.savePath = item.getSavePath() || record.savePath;
+      record.state = state === "interrupted" ? "failed" : "in_progress";
+      emitUpdate();
+    });
+
+    item.once("done", (_ev, state) => {
+      record.receivedBytes = item.getReceivedBytes();
+      record.totalBytes = item.getTotalBytes();
+      record.savePath = item.getSavePath() || record.savePath;
+      record.completedAt = Date.now();
+      record.state =
+        state === "completed" ? "completed" : state === "cancelled" ? "cancelled" : "failed";
+      emitUpdate();
+      activeDownloads.delete(id);
+    });
+  });
+}
 
 function getOfficeTimerService() {
   if (!officeTimerServicePromise) {
@@ -273,9 +355,8 @@ async function createWindow() {
       nodeIntegration: false,
     },
   });
-  const dashboardUrl = require("url").pathToFileURL(
-    path.join(__dirname, "renderer", "index.html"),
-  ).href;
+  const shellPath = resolveShellPath();
+  const dashboardUrl = require("url").pathToFileURL(shellPath).href;
   const isDashboardFrame = (requestingContents, details) =>
     requestingContents === win.webContents &&
     requestingContents.getURL() === dashboardUrl &&
@@ -288,13 +369,55 @@ async function createWindow() {
   );
   win.webContents.session.setPermissionRequestHandler(
     (requestingContents, permission, callback, details) => {
-      callback(
-        permission === "geolocation" &&
-          isDashboardFrame(requestingContents, details),
-      );
+      if (permission === "geolocation" && isDashboardFrame(requestingContents, details)) {
+        callback(true);
+        return;
+      }
+      if (requestingContents === win.webContents) {
+        callback(false);
+        return;
+      }
+      const allowedWebPermissions = new Set([
+        "geolocation",
+        "media",
+        "notifications",
+        "clipboard-read",
+        "fullscreen",
+      ]);
+      if (!allowedWebPermissions.has(permission) || !win || win.isDestroyed()) {
+        callback(false);
+        return;
+      }
+      let origin = "";
+      try {
+        origin = new URL(details.requestingUrl || requestingContents.getURL()).origin;
+      } catch {
+        callback(false);
+        return;
+      }
+      const requestId = `perm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const timer = setTimeout(() => {
+        if (pendingPermissions.has(requestId)) {
+          pendingPermissions.delete(requestId);
+          callback(false);
+        }
+      }, 20000);
+      pendingPermissions.set(requestId, (granted) => {
+        clearTimeout(timer);
+        callback(Boolean(granted));
+      });
+      const activeTab = tabManager?.getActiveTab();
+      win.webContents.send("permission-requested", {
+        requestId,
+        origin,
+        permission,
+        isPrivate: Boolean(activeTab?.isPrivate),
+      });
     },
   );
   win.setMenuBarVisibility(false);
+
+  attachSessionHooks(session.defaultSession, { isPrivate: false });
 
   const sendWindowState = () => {
     if (!win.isDestroyed()) {
@@ -307,13 +430,14 @@ async function createWindow() {
   // Initialize Tab Manager
   tabManager = new TabManager(win, {
     defaultUrl: "https://example.com",
+    onSessionCreated: (privSession, meta) => attachSessionHooks(privSession, meta),
   });
 
   // Create initial tab
   tabManager.createTab("https://example.com", true);
 
   // Load browser UI shell
-  await win.loadFile(path.join(__dirname, "renderer", "index.html"));
+  await win.loadFile(shellPath);
 
   win.maximize();
 
@@ -331,9 +455,9 @@ async function createWindow() {
 /* Tab Management IPC                                   */
 /* ---------------------------------------------------- */
 
-ipcMain.handle("tab-create", async (_, url) => {
+ipcMain.handle("tab-create", async (_, url, options = true) => {
   if (!tabManager) return null;
-  const tab = tabManager.createTab(url, true);
+  const tab = tabManager.createTab(url, options);
   await updateBounds();
   return tab;
 });
@@ -365,6 +489,77 @@ ipcMain.handle("tab-active", async () => {
 ipcMain.handle("tab-stop", async () => {
   if (!tabManager) return false;
   return tabManager.stopActive();
+});
+
+ipcMain.handle("tab-set-visible", async (_, visible) => {
+  if (!tabManager) return false;
+  tabManager.setVisible(Boolean(visible));
+  if (visible) await updateBounds();
+  return true;
+});
+
+ipcMain.handle("browser-apply-settings", async (_, settingsPatch) => {
+  if (!tabManager) return false;
+  tabManager.applySettings(settingsPatch || {});
+  return true;
+});
+
+ipcMain.handle("download-cancel", async (_, id) => {
+  const entry = activeDownloads.get(id);
+  if (entry?.item) {
+    entry.item.cancel();
+    return true;
+  }
+  return false;
+});
+
+ipcMain.handle("download-open", async (_, _id, savePath) => {
+  if (!savePath) return false;
+  const result = await shell.openPath(String(savePath));
+  return result === "";
+});
+
+ipcMain.handle("permission-respond", async (_, requestId, granted) => {
+  const resolver = pendingPermissions.get(requestId);
+  if (!resolver) return false;
+  pendingPermissions.delete(requestId);
+  resolver(Boolean(granted));
+  return true;
+});
+
+ipcMain.handle("secure-storage:get", async (event, key) => {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) return null;
+  const map = await readSecureStorageMap();
+  const entry = map[String(key)];
+  if (!entry) return null;
+  if (entry.encrypted && safeStorage.isEncryptionAvailable()) {
+    return safeStorage.decryptString(Buffer.from(entry.value, "base64"));
+  }
+  return entry.value ?? null;
+});
+
+ipcMain.handle("secure-storage:set", async (event, key, value) => {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) return false;
+  const map = await readSecureStorageMap();
+  const str = String(value ?? "");
+  if (safeStorage.isEncryptionAvailable()) {
+    map[String(key)] = {
+      encrypted: true,
+      value: safeStorage.encryptString(str).toString("base64"),
+    };
+  } else {
+    map[String(key)] = { encrypted: false, value: str };
+  }
+  await writeSecureStorageMap(map);
+  return true;
+});
+
+ipcMain.handle("secure-storage:remove", async (event, key) => {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) return false;
+  const map = await readSecureStorageMap();
+  delete map[String(key)];
+  await writeSecureStorageMap(map);
+  return true;
 });
 
 /* ---------------------------------------------------- */
@@ -465,8 +660,22 @@ ipcMain.handle("traffic:get-saved-home-location", async (event) => {
     throw new Error("Saved destinations are only available to the dashboard.");
   }
 
+  let profile = null;
   const profilePath = path.join(__dirname, "..", "personal-information.json");
-  const profile = JSON.parse(await fs.readFile(profilePath, "utf8"));
+  try {
+    profile = JSON.parse(await fs.readFile(profilePath, "utf8"));
+  } catch {
+    if (process.env.JARVIS_SAVED_HOME_URL) {
+      profile = {
+        city: process.env.JARVIS_SAVED_HOME_CITY || "Home",
+        address: process.env.JARVIS_SAVED_HOME_URL,
+      };
+    } else {
+      throw new Error(
+        "No saved home location configured. Create personal-information.json from personal-information.example.json.",
+      );
+    }
+  }
   const destination =
     typeof profile.address === "string" ? profile.address.trim() : "";
   let destinationUrl;
@@ -586,7 +795,15 @@ ipcMain.handle("browser-url", async () => {
   return tab ? tab.url : "";
 });
 
-ipcMain.handle("browser-execute", async (_, script) => {
+ipcMain.handle("browser-execute", async (event, script) => {
+  if (
+    !win ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== event.sender.mainFrame
+  ) {
+    throw new Error("Script execution is only permitted from the browser shell.");
+  }
   const contents = tabManager?.getActiveWebContents();
   if (!contents) return null;
   return await contents.executeJavaScript(script);

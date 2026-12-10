@@ -1,0 +1,73 @@
+name: Desktop Build (Electron)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "main/**"
+      - "packages/**"
+      - "backend/**"
+      - "database/**"
+      - "electron-builder.yml"
+      - "package.json"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+          - os: macos-latest
+            platform: mac
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared UI bundle
+        run: npm run build:ui
+
+      - name: Run TabManager unit tests
+        run: node tests/test-tab-manager.js
+
+      - name: Package Electron application (${{ matrix.platform }})
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            npx electron-builder --${{ matrix.platform }} --publish always
+          else
+            npx electron-builder --${{ matrix.platform }} --publish never
+          fi
+        shell: bash
+
+      - name: Upload Desktop Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: warn

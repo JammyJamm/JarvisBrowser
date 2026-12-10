@@ -5,17 +5,28 @@
 // Tab Manager for Chrome-like Agentic Browser
 //
 // Manages multiple WebContentsView instances, active tab selection,
-// tab lifecycles, and event forwarding.
+// private browsing partitions, tab lifecycles, and event forwarding.
 //
 //==========================================================
 
-const { WebContentsView } = require("electron");
+const { WebContentsView, session } = require("electron");
+
+const BLOCKED_SCHEMES = ["javascript:", "data:", "vbscript:"];
+
+function isSafeUrl(url) {
+  const raw = String(url || "").trim();
+  if (!raw) return false;
+  const lower = raw.toLowerCase();
+  if (BLOCKED_SCHEMES.some((s) => lower.startsWith(s))) return false;
+  return lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("file://") || lower === "about:blank";
+}
 
 class TabManager {
   constructor(mainWindow, options = {}) {
     this.win = mainWindow;
     this.options = {
       defaultUrl: "https://example.com",
+      onSessionCreated: null,
       ...options,
     };
 
@@ -23,11 +34,46 @@ class TabManager {
     this.activeTabId = null;
     this.tabSequence = 0;
     this.bounds = { x: 0, y: 0, width: 1200, height: 800 };
+    this.isVisible = true;
+    this.settings = {
+      javascriptEnabled: true,
+      blockPopups: true,
+      httpsOnlyMode: false,
+    };
+  }
+
+  applySettings(patch = {}) {
+    if (typeof patch.javascriptEnabled === "boolean") {
+      this.settings.javascriptEnabled = patch.javascriptEnabled;
+    }
+    if (typeof patch.blockPopups === "boolean") {
+      this.settings.blockPopups = patch.blockPopups;
+    }
+    if (typeof patch.httpsOnlyMode === "boolean") {
+      this.settings.httpsOnlyMode = patch.httpsOnlyMode;
+    }
+  }
+
+  setVisible(visible) {
+    this.isVisible = Boolean(visible);
+    const activeTab = this.getActiveTabRecord();
+    if (!this.win || this.win.isDestroyed() || !activeTab?.view) return;
+    try {
+      if (this.isVisible) {
+        this.win.contentView.addChildView(activeTab.view);
+        activeTab.view.setBounds(this.bounds);
+      } else {
+        this.win.contentView.removeChildView(activeTab.view);
+      }
+    } catch (err) {
+      console.error("[TabManager] setVisible error:", err);
+    }
   }
 
   setBounds(bounds) {
     if (!bounds) return;
     this.bounds = bounds;
+    if (!this.isVisible) return;
     const activeTab = this.getActiveTabRecord();
     if (activeTab && activeTab.view && !activeTab.view.webContents.isDestroyed()) {
       try {
@@ -43,14 +89,35 @@ class TabManager {
     return `tab_${Date.now()}_${this.tabSequence}`;
   }
 
-  createTab(url = null, makeActive = true) {
+  createTab(url = null, makeActiveOrOptions = true) {
+    const opts =
+      typeof makeActiveOrOptions === "object" && makeActiveOrOptions !== null
+        ? makeActiveOrOptions
+        : { makeActive: makeActiveOrOptions !== false, isPrivate: false };
+
+    const makeActive = opts.makeActive !== false;
+    const isPrivate = Boolean(opts.isPrivate);
     const tabId = this.generateTabId();
-    const targetUrl = url && String(url).trim() ? String(url).trim() : this.options.defaultUrl;
+    const targetUrl =
+      url && String(url).trim() ? String(url).trim() : this.options.defaultUrl;
+
+    const partition = isPrivate ? `private:jarvis_${tabId}` : undefined;
+    if (partition && session?.fromPartition && typeof this.options.onSessionCreated === "function") {
+      try {
+        const privSession = session.fromPartition(partition, { cache: false });
+        this.options.onSessionCreated(privSession, { isPrivate: true, tabId });
+      } catch (err) {
+        console.warn("[TabManager] private partition hook error:", err.message);
+      }
+    }
 
     const view = new WebContentsView({
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
+        sandbox: true,
+        javascript: this.settings.javascriptEnabled,
+        ...(partition ? { partition } : {}),
       },
     });
 
@@ -58,8 +125,10 @@ class TabManager {
       id: tabId,
       view,
       url: targetUrl,
-      title: "New Tab",
+      title: isPrivate ? "Private Tab" : "New Tab",
       isLoading: true,
+      isPrivate,
+      partition: partition || null,
       canGoBack: false,
       canGoForward: false,
       createdAt: Date.now(),
@@ -68,10 +137,11 @@ class TabManager {
     this.tabs.set(tabId, record);
     this.attachViewEvents(record);
 
-    // Start loading
-    view.webContents.loadURL(targetUrl).catch((err) => {
-      console.warn(`[TabManager] Error loading ${targetUrl} in tab ${tabId}:`, err.message);
-    });
+    if (isSafeUrl(targetUrl)) {
+      view.webContents.loadURL(targetUrl).catch((err) => {
+        console.warn(`[TabManager] Error loading ${targetUrl} in tab ${tabId}:`, err.message);
+      });
+    }
 
     if (makeActive || !this.activeTabId) {
       this.switchTab(tabId);
@@ -83,8 +153,20 @@ class TabManager {
   }
 
   attachViewEvents(record) {
-    const { view, id } = record;
+    const { view, id, isPrivate } = record;
     const contents = view.webContents;
+
+    if (typeof contents.setWindowOpenHandler === "function") {
+      contents.setWindowOpenHandler(({ url }) => {
+        if (!isSafeUrl(url)) return { action: "deny" };
+        if (!this.settings.blockPopups) {
+          this.createTab(url, { makeActive: true, isPrivate });
+        } else {
+          contents.loadURL(url).catch(() => {});
+        }
+        return { action: "deny" };
+      });
+    }
 
     contents.on("did-start-loading", () => {
       record.isLoading = true;
@@ -110,7 +192,7 @@ class TabManager {
       this.notifyTabsUpdated();
 
       if (id === this.activeTabId) {
-        this.notifyUrlChanged(record.url, record.title, id);
+        this.notifyUrlChanged(record.url, record.title, id, isPrivate);
       }
     });
 
@@ -130,7 +212,7 @@ class TabManager {
       }
       this.notifyTabsUpdated();
       if (id === this.activeTabId) {
-        this.notifyUrlChanged(url, record.title, id);
+        this.notifyUrlChanged(url, record.title, id, isPrivate);
       }
     });
 
@@ -145,12 +227,12 @@ class TabManager {
       }
       this.notifyTabsUpdated();
       if (id === this.activeTabId) {
-        this.notifyUrlChanged(url, record.title, id);
+        this.notifyUrlChanged(url, record.title, id, isPrivate);
       }
     });
 
-    contents.on("did-fail-load", (_, errorCode, errorDescription, validatedURL) => {
-      if (errorCode === -3) return; // ABORTED by user
+    contents.on("did-fail-load", (_, errorCode) => {
+      if (errorCode === -3) return;
       record.isLoading = false;
       this.notifyTabLoading(id, false);
       this.notifyTabsUpdated();
@@ -177,20 +259,22 @@ class TabManager {
     this.activeTabId = tabId;
     const currentTab = this.tabs.get(tabId);
 
-    try {
-      if (this.win && !this.win.isDestroyed() && currentTab.view) {
-        this.win.contentView.addChildView(currentTab.view);
-        currentTab.view.setBounds(this.bounds);
+    if (this.isVisible) {
+      try {
+        if (this.win && !this.win.isDestroyed() && currentTab.view) {
+          this.win.contentView.addChildView(currentTab.view);
+          currentTab.view.setBounds(this.bounds);
+        }
+      } catch (err) {
+        console.error("[TabManager] addChildView error:", err);
       }
-    } catch (err) {
-      console.error("[TabManager] addChildView error:", err);
     }
 
     this.notifyTabsUpdated();
     if (typeof currentTab.view?.webContents?.executeJavaScript === "function") {
       currentTab.view.webContents.executeJavaScript(`window.__JARVIS_TAB_ID__ = "${tabId}";`).catch(() => {});
     }
-    this.notifyUrlChanged(currentTab.url, currentTab.title, currentTab.id);
+    this.notifyUrlChanged(currentTab.url, currentTab.title, currentTab.id, currentTab.isPrivate);
 
     return this.serializeTab(currentTab);
   }
@@ -201,30 +285,33 @@ class TabManager {
     const closingTab = this.tabs.get(tabId);
     const wasActive = this.activeTabId === tabId;
 
-    // Remove from UI
     try {
       if (this.win && !this.win.isDestroyed() && closingTab.view) {
         this.win.contentView.removeChildView(closingTab.view);
       }
     } catch (err) {}
 
-    // Destroy view WebContents
     try {
       if (closingTab.view && !closingTab.view.webContents.isDestroyed()) {
         closingTab.view.webContents.close();
       }
     } catch (err) {}
 
+    if (closingTab.isPrivate && closingTab.partition && session?.fromPartition) {
+      try {
+        const privSession = session.fromPartition(closingTab.partition, { cache: false });
+        privSession.clearStorageData().catch(() => {});
+      } catch {}
+    }
+
     this.tabs.delete(tabId);
 
-    // If no tabs remain, create a default tab
     if (this.tabs.size === 0) {
       this.activeTabId = null;
-      this.createTab(this.options.defaultUrl, true);
+      this.createTab(this.options.defaultUrl, { makeActive: true, isPrivate: false });
       return true;
     }
 
-    // If closed tab was active, switch to the last tab
     if (wasActive) {
       const remainingTabIds = Array.from(this.tabs.keys());
       const nextTabId = remainingTabIds[remainingTabIds.length - 1];
@@ -270,13 +357,13 @@ class TabManager {
       url: record.url,
       title: record.title,
       isLoading: record.isLoading,
+      isPrivate: Boolean(record.isPrivate),
       canGoBack: record.canGoBack,
       canGoForward: record.canGoForward,
       isActive: record.id === this.activeTabId,
     };
   }
 
-  // Navigation helpers for active tab
   async navigateActive(url) {
     const contents = this.getActiveWebContents();
     if (!contents) throw new Error("No active web page available");
@@ -288,6 +375,12 @@ class TabManager {
       } else {
         target = "https://www.google.com/search?q=" + encodeURIComponent(target);
       }
+    }
+    if (this.settings.httpsOnlyMode && target.startsWith("http://") && !target.startsWith("http://localhost") && !target.startsWith("http://127.0.0.1")) {
+      target = "https://" + target.slice("http://".length);
+    }
+    if (!isSafeUrl(target)) {
+      throw new Error(`Blocked unsafe navigation URL: ${target}`);
     }
     await contents.loadURL(target);
     return true;
@@ -329,7 +422,6 @@ class TabManager {
     return false;
   }
 
-  // Notification helpers
   notifyTabsUpdated() {
     if (!this.win || this.win.isDestroyed()) return;
     this.win.webContents.send("tabs-updated", {
@@ -343,9 +435,14 @@ class TabManager {
     this.win.webContents.send("tab-loading-state", { tabId, isLoading });
   }
 
-  notifyUrlChanged(url, title = "", tabId = null) {
+  notifyUrlChanged(url, title = "", tabId = null, isPrivate = false) {
     if (!this.win || this.win.isDestroyed()) return;
-    this.win.webContents.send("url-changed", { url, title, tabId: tabId || this.activeTabId });
+    this.win.webContents.send("url-changed", {
+      url,
+      title,
+      tabId: tabId || this.activeTabId,
+      isPrivate: Boolean(isPrivate),
+    });
   }
 }
 

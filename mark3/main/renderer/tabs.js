@@ -2,9 +2,9 @@
 //
 // main/renderer/tabs.js
 //
-// Chrome-like Tab Bar Controller
+// Cross-Platform Tab Bar Controller
 //
-// Handles tab strip rendering, active tab indication,
+// Handles tab strip rendering, private-tab indicators,
 // loading animations, close buttons, and tab lifecycle events.
 //
 //==========================================================
@@ -12,18 +12,10 @@
 (() => {
   let currentTabs = [];
   let currentActiveTabId = null;
+  let listenersAttached = false;
 
   function getBrowserAPI() {
     return window.browserAPI || null;
-  }
-
-  function escapeHtml(str) {
-    if (!str) return "";
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
   }
 
   function renderTabs(tabs, activeTabId) {
@@ -37,29 +29,31 @@
 
     currentTabs.forEach((tab) => {
       const tabEl = document.createElement("div");
-      tabEl.className = "browser-tab " + (tab.id === currentActiveTabId ? "active" : "");
+      tabEl.className =
+        "browser-tab " +
+        (tab.id === currentActiveTabId ? "active " : "") +
+        (tab.isPrivate ? "is-private" : "");
       tabEl.dataset.tabId = tab.id;
       tabEl.setAttribute("role", "tab");
       tabEl.setAttribute("aria-selected", tab.id === currentActiveTabId ? "true" : "false");
-      tabEl.title = tab.title || tab.url || "New Tab";
+      tabEl.title = `${tab.isPrivate ? "[Private] " : ""}${tab.title || tab.url || "New Tab"}`;
 
-      // Tab Icon / Spinner
       const iconWrap = document.createElement("span");
       iconWrap.className = "tab-icon";
       if (tab.isLoading) {
         iconWrap.innerHTML = `<span class="tab-spinner"></span>`;
+      } else if (tab.isPrivate) {
+        iconWrap.innerHTML = `<svg class="feather-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
       } else {
         iconWrap.innerHTML = `<svg class="feather-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>`;
       }
       tabEl.appendChild(iconWrap);
 
-      // Title
       const titleEl = document.createElement("span");
       titleEl.className = "tab-title";
-      titleEl.textContent = tab.title || "New Tab";
+      titleEl.textContent = tab.title || (tab.isPrivate ? "Private Tab" : "New Tab");
       tabEl.appendChild(titleEl);
 
-      // Close Button
       const closeBtn = document.createElement("button");
       closeBtn.className = "tab-close-btn";
       closeBtn.type = "button";
@@ -77,7 +71,6 @@
 
       tabEl.appendChild(closeBtn);
 
-      // Tab Click -> Switch
       tabEl.addEventListener("click", async () => {
         if (tab.id !== currentActiveTabId) {
           const api = getBrowserAPI();
@@ -87,7 +80,6 @@
         }
       });
 
-      // Middle Click -> Close
       tabEl.addEventListener("auxclick", async (e) => {
         if (e.button === 1) {
           e.preventDefault();
@@ -101,7 +93,6 @@
       container.appendChild(tabEl);
     });
 
-    // Update active tab URL input and nav buttons
     const activeTab = currentTabs.find((t) => t.id === currentActiveTabId);
     if (activeTab) {
       const urlInput = document.getElementById("url");
@@ -111,7 +102,7 @@
 
       updateNavButtons(activeTab);
 
-      if (typeof window.notifyBackendActiveTab === "function" && activeTab.url) {
+      if (!activeTab.isPrivate && typeof window.notifyBackendActiveTab === "function" && activeTab.url) {
         window.notifyBackendActiveTab(activeTab.url, activeTab.title, activeTab.id);
       }
     }
@@ -133,34 +124,24 @@
     }
 
     if (reloadBtn) {
-      const icon = reloadBtn.querySelector("span");
-      if (icon) {
-        if (activeTab.isLoading) {
-          reloadBtn.title = "Stop";
-          reloadBtn.classList.add("loading");
-        } else {
-          reloadBtn.title = "Reload";
-          reloadBtn.classList.remove("loading");
-        }
-      }
+      reloadBtn.title = activeTab.isLoading ? "Stop" : "Reload";
+      reloadBtn.classList.toggle("loading", Boolean(activeTab.isLoading));
     }
   }
 
-  // Hook new tab button
-  const newTabBtn = document.getElementById("newTabButton");
-  if (newTabBtn) {
-    newTabBtn.addEventListener("click", async () => {
-      const api = getBrowserAPI();
-      if (api && typeof api.createTab === "function") {
-        await api.createTab("https://example.com");
-      }
-    });
-  }
-
-  // Listen to IPC events from main process
   function setupTabListeners() {
+    if (listenersAttached) return;
     const api = getBrowserAPI();
     if (!api) return;
+    listenersAttached = true;
+
+    const newTabBtn = document.getElementById("newTabButton");
+    if (newTabBtn) {
+      newTabBtn.addEventListener("click", async () => {
+        const homepage = (await window.jarvisCore?.settings?.get?.("homepage")) || "https://example.com";
+        await api.createTab(homepage, { makeActive: true, isPrivate: false });
+      });
+    }
 
     if (typeof api.onTabsUpdated === "function") {
       api.onTabsUpdated(({ tabs, activeTabId }) => {
@@ -178,7 +159,6 @@
       });
     }
 
-    // Initial load of tabs
     if (typeof api.getTabs === "function") {
       api.getTabs().then((tabs) => {
         if (Array.isArray(tabs) && tabs.length) {
@@ -189,20 +169,26 @@
     }
   }
 
-  // Keyboard shortcuts
   window.addEventListener("keydown", async (e) => {
     const api = getBrowserAPI();
     if (!api) return;
 
-    // Ctrl + T / Cmd + T: New Tab
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      if (typeof api.createTab === "function") {
+        await api.createTab("https://example.com", { makeActive: true, isPrivate: true });
+      }
+      return;
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") {
       e.preventDefault();
       if (typeof api.createTab === "function") {
-        await api.createTab("https://example.com");
+        const homepage = (await window.jarvisCore?.settings?.get?.("homepage")) || "https://example.com";
+        await api.createTab(homepage, { makeActive: true, isPrivate: false });
       }
     }
 
-    // Ctrl + W / Cmd + W: Close Tab
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "w") {
       e.preventDefault();
       if (currentActiveTabId && typeof api.closeTab === "function") {
@@ -210,7 +196,6 @@
       }
     }
 
-    // Ctrl + R / F5: Reload
     if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r") || e.key === "F5") {
       e.preventDefault();
       if (typeof api.reload === "function") {
@@ -219,13 +204,13 @@
     }
   });
 
-  // Export functions
   window.tabsController = {
     renderTabs,
     getTabs: () => currentTabs,
     getActiveTabId: () => currentActiveTabId,
   };
 
+  window.addEventListener("jarvis:ready", setupTabListeners);
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", setupTabListeners);
   } else {

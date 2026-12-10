@@ -10,8 +10,19 @@
 
 # production
 /build
+/dist
+apps/*/dist
+apps/mobile/www
+packages/*/dist
 credentials.json
-# misc
+backend/auth/credentials.json
+backend/auth/credentials.json.enc
+personal-information.json
+.env
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
 .DS_Store
 .env.local
 .env.development.local

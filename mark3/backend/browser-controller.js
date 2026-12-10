@@ -151,7 +151,9 @@ class BrowserController {
     if (
       url.includes("/renderer/index.html") ||
       url.includes("\\renderer\\index.html") ||
-      url.endsWith("renderer/index.html")
+      url.endsWith("renderer/index.html") ||
+      url.includes("shared-ui/dist/index.html") ||
+      url.includes("shared-ui\\dist\\index.html")
     ) {
       return false;
     }

@@ -108,6 +108,18 @@ function runTabManagerTests() {
   assert.strictEqual(manager.bounds.width, 1400);
   console.log("  PASSED");
 
+  // Test 6: Private tab & visibility toggle
+  console.log("Test 6: Private Tab & Visibility");
+  const privTab = manager.createTab("https://private.example.com", { makeActive: true, isPrivate: true });
+  assert.strictEqual(privTab.isPrivate, true);
+  manager.setVisible(false);
+  assert.strictEqual(manager.isVisible, false);
+  manager.setVisible(true);
+  assert.strictEqual(manager.isVisible, true);
+  manager.applySettings({ httpsOnlyMode: true, blockPopups: true });
+  assert.strictEqual(manager.settings.httpsOnlyMode, true);
+  console.log("  PASSED");
+
   console.log("=== All TabManager Unit Tests Passed Successfully ===");
 }
 

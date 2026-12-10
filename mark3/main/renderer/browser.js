@@ -2,57 +2,69 @@
 //
 // main/renderer/browser.js
 //
-// Browser Navigation Controller
-//
-// Handles Address Bar, Back/Forward/Reload,
-// and Backend active-page synchronization.
+// Cross-Platform Browser Navigation Controller
 //
 //==========================================================
 
+import { formatNavigationTarget } from "@jarvis/browser-core";
+
 (() => {
-  const BACKEND_URL = window.aiState?.backendUrl || "http://localhost:9000";
+  function getBackendUrl() {
+    const configured = window.jarvisCore?.settings?.getAllSync?.()?.aiBackendUrl;
+    return configured || window.aiState?.backendUrl || "http://localhost:9000";
+  }
 
   function getBrowserAPI() {
     return window.browserAPI || null;
   }
 
   function formatURL(raw) {
-    let url = String(raw || "").trim();
-    if (!url) return "https://google.com";
-
-    if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("file://")) {
-      return url;
-    }
-
-    // If it looks like a domain name without spaces
-    if (url.includes(".") && !url.includes(" ") && !url.startsWith("?")) {
-      return "https://" + url;
-    }
-
-    // Otherwise treat as a Google search query
-    return "https://www.google.com/search?q=" + encodeURIComponent(url);
+    const settings = window.jarvisCore?.settings?.getAllSync?.() || {};
+    return formatNavigationTarget(raw, {
+      engineId: settings.defaultSearchEngine || "google",
+      customSearchUrl: settings.customSearchUrl || "",
+      defaultUrl: settings.homepage || "https://example.com",
+      allowFile: false,
+    });
   }
 
   async function navigate(targetUrl) {
-    const api = getBrowserAPI();
     const input = document.getElementById("url");
     const raw = targetUrl || (input ? input.value : "");
-    const formatted = formatURL(raw);
+    let formatted;
+    try {
+      formatted = formatURL(raw);
+    } catch (err) {
+      console.warn("Navigation blocked:", err.message);
+      return;
+    }
 
     if (input) {
       input.value = formatted;
     }
 
-    if (api && typeof api.navigate === "function") {
+    const core = window.jarvisCore;
+    if (core?.tabStore) {
       try {
-        await api.navigate(formatted);
+        await core.tabStore.navigate(formatted);
       } catch (err) {
         console.error("Navigation error:", err);
       }
+    } else {
+      const api = getBrowserAPI();
+      if (api && typeof api.navigate === "function") {
+        try {
+          await api.navigate(formatted);
+        } catch (err) {
+          console.error("Navigation error:", err);
+        }
+      }
     }
 
-    // Synchronize active URL to backend for Playwright
-    notifyBackendActiveTab(formatted);
+    const activeTab = core?.tabStore?.getActiveTab?.();
+    if (!activeTab?.isPrivate) {
+      notifyBackendActiveTab(formatted);
+    }
   }
 
   async function goBack() {
@@ -71,25 +83,40 @@
 
   async function reloadPage() {
     const api = getBrowserAPI();
-    if (api && typeof api.reload === "function") {
+    if (!api) return;
+    const active = window.tabsController?.getTabs?.().find((t) => t.id === window.tabsController.getActiveTabId());
+    if (active?.isLoading && typeof api.stop === "function") {
+      await api.stop();
+      return;
+    }
+    if (typeof api.reload === "function") {
       await api.reload();
     }
   }
 
   async function notifyBackendActiveTab(url, title = "", tabId = "") {
+    const backendUrl = getBackendUrl();
+    if (window.jarvisCore?.isCapacitor && backendUrl.includes("localhost")) {
+      return;
+    }
     try {
-      await fetch(`${BACKEND_URL}/active-tab`, {
+      const token = window.jarvisCore?.settings?.getAllSync?.()?.aiAuthToken;
+      await fetch(`${backendUrl}/active-tab`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ url, title, tabId }),
       });
-    } catch (e) {
-      // Backend may be starting or offline
-    }
+    } catch {}
   }
 
-  // Setup Event Listeners
+  let uiBound = false;
   function setupNavigationUI() {
+    if (uiBound) return;
+    uiBound = true;
+
     const urlInput = document.getElementById("url");
     const navBtn = document.getElementById("navigateButton");
     const backBtn = document.getElementById("backButton");
@@ -106,35 +133,29 @@
       urlInput.addEventListener("focus", () => urlInput.select());
     }
 
-    if (navBtn) {
-      navBtn.addEventListener("click", () => navigate());
-    }
+    if (navBtn) navBtn.addEventListener("click", () => navigate());
+    if (backBtn) backBtn.onclick = goBack;
+    if (forwardBtn) forwardBtn.onclick = goForward;
+    if (reloadBtn) reloadBtn.onclick = reloadPage;
 
-    if (backBtn) {
-      backBtn.onclick = goBack;
-    }
+    const bindUrlListener = () => {
+      const api = getBrowserAPI();
+      if (api && typeof api.onURLChanged === "function") {
+        api.onURLChanged((url, details) => {
+          if (urlInput && document.activeElement !== urlInput) {
+            urlInput.value = url;
+          }
+          if (!details?.isPrivate) {
+            notifyBackendActiveTab(url, details?.title || "", details?.tabId || "");
+          }
+        });
+      }
+    };
 
-    if (forwardBtn) {
-      forwardBtn.onclick = goForward;
-    }
-
-    if (reloadBtn) {
-      reloadBtn.onclick = reloadPage;
-    }
-
-    // Listen to URL changes from main
-    const api = getBrowserAPI();
-    if (api && typeof api.onURLChanged === "function") {
-      api.onURLChanged((url, details) => {
-        if (urlInput && document.activeElement !== urlInput) {
-          urlInput.value = url;
-        }
-        notifyBackendActiveTab(url, details?.title || "", details?.tabId || "");
-      });
-    }
+    if (getBrowserAPI()) bindUrlListener();
+    else window.addEventListener("jarvis:ready", bindUrlListener, { once: true });
   }
 
-  // Expose globally for HTML onclick and AI agent
   window.navigate = navigate;
   window.goBack = goBack;
   window.goForward = goForward;

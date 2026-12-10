@@ -14,7 +14,18 @@
 //==========================================================
 
 (() => {
-  const BACKEND_URL = window.aiState?.backendUrl || "http://localhost:9000";
+  function getBackendUrl() {
+    const configured = window.jarvisCore?.settings?.getAllSync?.()?.aiBackendUrl;
+    return configured || window.aiState?.backendUrl || "http://localhost:9000";
+  }
+
+  function getAuthHeaders() {
+    const token = window.jarvisCore?.settings?.getAllSync?.()?.aiAuthToken;
+    return {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  }
 
   const form = document.getElementById("ai-form");
   const input = document.getElementById("cmd");
@@ -451,9 +462,9 @@
       outputEl.innerHTML = `<div class="agent-goal-summary">${isCodeHeal ? "Applying the reviewed code update and verifying the changes..." : "Executing command..."}</div>`;
 
       try {
-        const res = await fetch(`${BACKEND_URL}/system/approve`, {
+        const res = await fetch(`${getBackendUrl()}/system/approve`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthHeaders(),
           body: JSON.stringify({
             actionId: pending.actionId,
             editedCommand: isCodeHeal ? undefined : cmdInput?.value,
@@ -498,9 +509,9 @@
       rejectBtn.disabled = true;
       if (cmdInput) cmdInput.disabled = true;
       try {
-        await fetch(`${BACKEND_URL}/system/reject`, {
+        await fetch(`${getBackendUrl()}/system/reject`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthHeaders(),
           body: JSON.stringify({ actionId: pending.actionId }),
         });
       } catch {}
@@ -649,9 +660,9 @@
       startShimmer();
 
       try {
-        const res = await fetch(`${BACKEND_URL}/agent/respond`, {
+        const res = await fetch(`${getBackendUrl()}/agent/respond`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthHeaders(),
           body: JSON.stringify({
             sessionId: data.sessionId,
             promptId: prompt.promptId,
@@ -767,12 +778,10 @@
         agentCard.header.querySelector(".agent-title").innerText = "Planning task...";
       }
 
-      const res = await fetch(`${BACKEND_URL}/run`, {
+      const res = await fetch(`${getBackendUrl()}/run`, {
         method: "POST",
         signal: activeAbortController.signal,
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           command: commandText,
           currentUrl,

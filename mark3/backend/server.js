@@ -107,6 +107,22 @@ app.use(
   }),
 );
 
+// Optional bearer token protection when exposing backend remotely over HTTPS
+const API_TOKEN = process.env.JARVIS_API_TOKEN || "";
+if (API_TOKEN) {
+  app.use((req, res, next) => {
+    if (req.path === "/health") return next();
+    const header = String(req.headers.authorization || "");
+    const provided = header.startsWith("Bearer ") ? header.slice(7) : "";
+    const a = Buffer.from(provided);
+    const b = Buffer.from(API_TOKEN);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ success: false, error: "Unauthorized" });
+    }
+    return next();
+  });
+}
+
 //==========================================================
 // CONFIGURATION
 //==========================================================

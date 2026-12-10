@@ -1,0 +1,68 @@
+name: Shared Web Bundle Update
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "main/renderer/**"
+      - "packages/**"
+    paths-ignore:
+      - "apps/mobile/android/**"
+      - "apps/mobile/ios/**"
+    tags:
+      - "web-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-web-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies & run tests
+        run: |
+          npm ci
+          node tests/test-shared-packages.js
+
+      - name: Build & Package Verified Web Bundle
+        run: |
+          npm run build:ui
+          VERSION="3.0.${{ github.run_number }}"
+          BUNDLE_NAME="jarvis-web-bundle-${VERSION}.zip"
+          mkdir -p release-web
+          (cd packages/shared-ui/dist && zip -r "../../../release-web/${BUNDLE_NAME}" .)
+          SHA256=$(sha256sum "release-web/${BUNDLE_NAME}" | awk '{print $1}')
+          cat <<EOF > release-web/web-bundle-manifest.json
+          {
+            "version": "${VERSION}",
+            "minNativeVersion": "3.0.0",
+            "sha256": "${SHA256}",
+            "bundleUrl": "https://github.com/${{ github.repository }}/releases/download/web-latest/${BUNDLE_NAME}",
+            "publishedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          }
+          EOF
+
+      - name: Upload Web Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-web-bundle
+          path: release-web/*
+
+      - name: Publish Web Bundle to GitHub Release (web-latest)
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/web-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: web-latest
+          name: "Jarvis Shared Web Bundle (Latest)"
+          prerelease: false
+          files: release-web/*

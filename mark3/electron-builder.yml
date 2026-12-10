@@ -1,0 +1,40 @@
+appId: com.jarvis.browser
+productName: Jarvis Browser
+directories:
+  output: dist
+  buildResources: build
+files:
+  - main/**/*
+  - "!main/renderer/**"
+  - packages/shared-ui/dist/**/*
+  - packages/browser-core/**/*
+  - packages/bookmarks/**/*
+  - packages/history/**/*
+  - packages/settings/**/*
+  - packages/downloads/**/*
+  - database/**/*
+  - backend/**/*
+  - "!backend/node_modules/**"
+  - "!backend/playwright-mcp/**"
+  - "!external/**"
+  - personal-information.example.json
+  - package.json
+asar: true
+win:
+  target:
+    - nsis
+    - zip
+mac:
+  category: public.app-category.utilities
+  target:
+    - dmg
+    - zip
+linux:
+  category: Network
+  target:
+    - AppImage
+    - deb
+publish:
+  provider: github
+  owner: JammyJamm
+  repo: JarvisBrowser
