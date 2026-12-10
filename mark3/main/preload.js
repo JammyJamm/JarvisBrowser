@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   toggleMaximizeWindow: () => ipcRenderer.invoke("window-toggle-maximize"),
   closeWindow: () => ipcRenderer.invoke("window-close"),
   isWindowMaximized: () => ipcRenderer.invoke("window-is-maximized"),
+  reverseGeocode: (latitude, longitude) =>
+    ipcRenderer.invoke("location-reverse-geocode", latitude, longitude),
   onWindowMaximized: (callback) => {
     if (typeof callback !== "function") {
       throw new TypeError("onWindowMaximized expects a callback");

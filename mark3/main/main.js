@@ -23,6 +23,7 @@ let tabManager;
 let officeTimerServicePromise = null;
 let networkWatchTimer = null;
 let lastNetworkSignature = "";
+let lastReverseGeocodeRequestAt = 0;
 
 function getOfficeTimerService() {
   if (!officeTimerServicePromise) {
@@ -109,6 +110,27 @@ async function createWindow() {
       nodeIntegration: false,
     },
   });
+  const dashboardUrl = require("url").pathToFileURL(
+    path.join(__dirname, "renderer", "index.html"),
+  ).href;
+  const isDashboardFrame = (requestingContents, details) =>
+    requestingContents === win.webContents &&
+    requestingContents.getURL() === dashboardUrl &&
+    details.isMainFrame === true &&
+    details.requestingUrl === dashboardUrl;
+  win.webContents.session.setPermissionCheckHandler(
+    (requestingContents, permission, _origin, details) =>
+      permission === "geolocation" &&
+      isDashboardFrame(requestingContents, details),
+  );
+  win.webContents.session.setPermissionRequestHandler(
+    (requestingContents, permission, callback, details) => {
+      callback(
+        permission === "geolocation" &&
+          isDashboardFrame(requestingContents, details),
+      );
+    },
+  );
   win.setMenuBarVisibility(false);
 
   const sendWindowState = () => {
@@ -210,6 +232,65 @@ ipcMain.handle("resize-browser", async () => {
   await updateBounds();
   return true;
 });
+
+ipcMain.handle(
+  "location-reverse-geocode",
+  async (event, latitude, longitude) => {
+    if (
+      !win ||
+      win.isDestroyed() ||
+      event.sender !== win.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    ) {
+      throw new Error("Location lookup is only available to the dashboard.");
+    }
+
+    if (
+      !Number.isFinite(latitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      !Number.isFinite(longitude) ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      throw new TypeError("Location coordinates are invalid.");
+    }
+
+    const wait = Math.max(
+      0,
+      1000 - (Date.now() - lastReverseGeocodeRequestAt),
+    );
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    lastReverseGeocodeRequestAt = Date.now();
+
+    const url = new URL("https://nominatim.openstreetmap.org/reverse");
+    url.search = new URLSearchParams({
+      lat: String(latitude),
+      lon: String(longitude),
+      format: "jsonv2",
+      addressdetails: "1",
+      zoom: "18",
+    });
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "JarvisBrowser/1.0",
+        "Accept-Language": "en",
+      },
+    });
+    if (!response.ok) {
+      throw new Error(`OpenStreetMap lookup returned ${response.status}.`);
+    }
+
+    const place = await response.json();
+    if (!place || typeof place !== "object" || !place.address) {
+      throw new Error("OpenStreetMap returned no street-level address.");
+    }
+    return {
+      displayName: place.display_name,
+      address: place.address,
+    };
+  },
+);
 
 /* ---------------------------------------------------- */
 /* Window Controls IPC                                  */

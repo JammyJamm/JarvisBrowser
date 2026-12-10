@@ -1,5 +1,12 @@
 import db from "./firebaseConfig.js";
-import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  serverTimestamp,
+} from "firebase/firestore";
 
 function formatTimeKey(date) {
   let hours = date.getHours();
@@ -238,6 +245,159 @@ export const saveCoordinateHistory = async (dateStr, coordinateHistory) => {
   return { success: true, dateId: dateStr, skipped: false };
 };
 
+function isGreenTie(result) {
+  if (String(result?.result || "").toLowerCase().includes("tie")) return true;
+
+  const color = String(result?.color || "").trim().toLowerCase();
+  if (color.includes("green")) return true;
+
+  const hexMatch = color.match(/^#([\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i);
+  const rgbMatch = color.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+  let red;
+  let green;
+  let blue;
+
+  if (hexMatch) {
+    const hex = hexMatch[1].length === 3
+      ? hexMatch[1].split("").map((digit) => digit + digit).join("")
+      : hexMatch[1].slice(0, 6);
+    red = parseInt(hex.slice(0, 2), 16);
+    green = parseInt(hex.slice(2, 4), 16);
+    blue = parseInt(hex.slice(4, 6), 16);
+  } else if (rgbMatch) {
+    [, red, green, blue] = rgbMatch.map(Number);
+  } else {
+    return false;
+  }
+
+  return green > red && green > blue;
+}
+
+export function extractFiveNumberTieWindows(results) {
+  if (!Array.isArray(results)) {
+    throw new Error("Coordinate results must be supplied as an array.");
+  }
+
+  const windows = [];
+  for (let tieIndex = 2; tieIndex < results.length - 2; tieIndex += 1) {
+    if (!isGreenTie(results[tieIndex])) continue;
+
+    const fiveResults = results.slice(tieIndex - 2, tieIndex + 3);
+    const numbers = fiveResults.map((result) => {
+      if (
+        result?.value === null ||
+        result?.value === undefined ||
+        String(result.value).trim() === ""
+      ) {
+        return null;
+      }
+      const number = Number(result.value);
+      return Number.isFinite(number) ? number : null;
+    });
+    if (numbers.some((number) => number === null)) continue;
+
+    const tieResult = results[tieIndex];
+    const coordinate = {
+      x: tieResult.x ?? tieIndex,
+      y: tieResult.y ?? 0,
+    };
+    const safePart = (value) =>
+      String(value).replace(/[^a-zA-Z0-9_-]/g, "_");
+
+    windows.push({
+      id: `tie-${safePart(coordinate.x)}-${safePart(coordinate.y)}`,
+      tieIndex,
+      tieCoordinate: coordinate,
+      results: fiveResults.map((result, index) => {
+        const resultName = String(result.result || "").toLowerCase();
+        const color =
+          result.color ||
+          (resultName.includes("banker")
+            ? "#ec2024"
+            : resultName.includes("player")
+              ? "#2475d0"
+              : resultName.includes("tie")
+                ? "#27a36a"
+                : "#8491a5");
+        const markers = Array.isArray(result.markers) ? result.markers : [];
+        return {
+          number: numbers[index],
+          color,
+          pair: markers.length > 0,
+          markers,
+        };
+      }),
+    });
+  }
+
+  return windows;
+}
+
+export const saveFiveNumberTieWindows = async (dateStr, results) => {
+  if (!dateStr) throw new Error("A Firestore date document ID is required.");
+
+  const windows = extractFiveNumberTieWindows(results);
+  if (windows.length === 0) {
+    return {
+      success: true,
+      dateId: dateStr,
+      savedCount: 0,
+      skipped: true,
+      windows,
+    };
+  }
+
+  const windowsCollection = collection(db, "Bacart", dateStr, "tieWindows");
+  const snapshot = await getDocs(windowsCollection);
+  const existingWindows = new Map(
+    snapshot.docs.map((windowDoc) => [windowDoc.id, windowDoc.data()]),
+  );
+  const changedWindows = windows.filter((window) => {
+    const existing = existingWindows.get(window.id);
+    return (
+      JSON.stringify({
+        tieIndex: existing?.tieIndex,
+        tieCoordinate: existing?.tieCoordinate,
+        results: existing?.results,
+      }) !==
+      JSON.stringify({
+        tieIndex: window.tieIndex,
+        tieCoordinate: window.tieCoordinate,
+        results: window.results,
+      })
+    );
+  });
+
+  await Promise.all(
+    changedWindows.map(({ id, ...window }) =>
+      setDoc(
+        doc(db, "Bacart", dateStr, "tieWindows", id),
+        { ...window, updatedAt: serverTimestamp() },
+        { merge: true },
+      ),
+    ),
+  );
+
+  return {
+    success: true,
+    dateId: dateStr,
+    savedCount: changedWindows.length,
+    skipped: changedWindows.length === 0,
+    windows,
+  };
+};
+
+export const getFiveNumberTieWindows = async (dateStr) => {
+  if (!dateStr) throw new Error("A Firestore date document ID is required.");
+
+  const snapshot = await getDocs(
+    collection(db, "Bacart", dateStr, "tieWindows"),
+  );
+  return snapshot.docs
+    .map((windowDoc) => ({ id: windowDoc.id, ...windowDoc.data() }))
+    .sort((left, right) => left.tieIndex - right.tieIndex);
+};
+
 export const getRounds = async (dateStr) => {
   if (!dateStr) throw new Error("A Firestore date document ID is required.");
 
@@ -249,5 +409,7 @@ export default {
   getTodayDateId,
   saveRound,
   saveCoordinateHistory,
+  saveFiveNumberTieWindows,
+  getFiveNumberTieWindows,
   getRounds,
 };

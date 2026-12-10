@@ -4,6 +4,7 @@ import { chromium } from "playwright";
 import {
   getTodayDateId,
   saveCoordinateHistory,
+  saveFiveNumberTieWindows,
   saveRound,
 } from "./gameservice.js";
 
@@ -603,10 +604,19 @@ app.get("/round-history", async (req, res) => {
       dateId,
       svgData.coordinateHistory,
     );
+    const tieWindowsSave = await saveFiveNumberTieWindows(
+      dateId,
+      svgData.coordinateHistory.results,
+    );
+    const tieWindows = tieWindowsSave.windows;
     console.log(
       "💾 /round-history coordinate history save:",
       JSON.stringify(coordinateHistorySave),
     );
+    console.log("💾 /round-history five-number Tie windows:", {
+      save: tieWindowsSave,
+      count: tieWindows.length,
+    });
 
     const historyRounds =
       svgData && Array.isArray(svgData.rounds) ? svgData.rounds : [];
@@ -622,8 +632,11 @@ app.get("/round-history", async (req, res) => {
         parsedSvgRounds: [],
         extractedSvgText: svgData.extractedSvgText,
         coordinateHistory: svgData.coordinateHistory,
+        svgRounds: [],
         scrapedSvgRounds: svgData.coordinateHistory,
         coordinateHistorySave,
+        tieWindows,
+        tieWindowsSave,
         duplicate: true,
         saved: saveResult.savedCount > 0,
         saveResult,
@@ -664,9 +677,12 @@ app.get("/round-history", async (req, res) => {
       frameUrl: svgData.frameUrl,
       history: roundHistory,
       parsedSvgRounds: roundsToSave,
+      svgRounds: historyRounds,
       extractedSvgText: svgData.extractedSvgText,
       coordinateHistory: svgData.coordinateHistory,
       coordinateHistorySave,
+      tieWindows,
+      tieWindowsSave,
       scrapedSvgRounds: svgData.coordinateHistory,
       duplicate: isDuplicate,
       saved: saveResult?.success === true,

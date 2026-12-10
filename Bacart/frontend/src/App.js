@@ -15,6 +15,15 @@ import "./App.css";
 const ROUND_HISTORY_API_URL = (
   process.env.REACT_APP_ROUND_HISTORY_API_URL || "http://localhost:9000"
 ).replace(/\/$/, "");
+const LATEST_RESULT_HEADINGS = [
+  "Recent -6",
+  "Recent -5",
+  "Recent -4",
+  "Recent -3",
+  "Recent -2",
+  "Recent -1",
+  "Latest",
+];
 
 function getRoundValues(round) {
   if (Array.isArray(round)) {
@@ -37,6 +46,9 @@ function getRoundValues(round) {
 }
 
 function formatValue(value) {
+  if (value === null || value === undefined || String(value).trim() === "") {
+    return "-";
+  }
   const number = Number(value);
   if (!Number.isFinite(number)) return String(value ?? "-");
   return Number.isInteger(number) ? String(number) : number.toFixed(2);
@@ -61,60 +73,275 @@ function getBaccaratSide(result) {
   return null;
 }
 
-function isGreenBaccaratResult(result) {
-  if (String(result?.result || "").toLowerCase().includes("tie")) return true;
-  const color = String(result?.color || "").trim().toLowerCase();
-  if (color.includes("green")) return true;
-
-  const hexMatch = color.match(/^#([\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i);
-  if (hexMatch) {
-    const hex = hexMatch[1].length === 3
-      ? hexMatch[1].split("").map((digit) => digit + digit).join("")
-      : hexMatch[1].slice(0, 6);
-    const red = parseInt(hex.slice(0, 2), 16);
-    const green = parseInt(hex.slice(2, 4), 16);
-    const blue = parseInt(hex.slice(4, 6), 16);
-    return green > red && green > blue;
-  }
-
-  const rgbMatch = color.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
-  if (!rgbMatch) return false;
-  const [, red, green, blue] = rgbMatch.map(Number);
-  return green > red && green > blue;
-}
-
 function getCoordinateIndex(value, fallback) {
   if (value === null || value === undefined || value === "") return fallback;
   const number = Number(value);
   return Number.isInteger(number) && number >= 0 ? number : fallback;
 }
 
-function getValueParity(value) {
-  if (value === null || value === undefined || String(value).trim() === "") {
+function findPreviousOccurrenceResult(results, sourceIndex) {
+  const sourceResult = results[sourceIndex];
+  const sourceValue = Number(sourceResult?.value);
+  if (
+    !sourceResult ||
+    String(sourceResult.value ?? "").trim() === "" ||
+    !Number.isFinite(sourceValue)
+  ) {
     return null;
   }
-  const number = Number(value);
-  if (!Number.isInteger(number)) return null;
-  return Math.abs(number % 2) === 1 ? "odd" : "even";
+
+  for (let index = sourceIndex - 1; index > 0; index -= 1) {
+    const value = results[index]?.value;
+    if (
+      String(value ?? "").trim() !== "" &&
+      Number.isFinite(Number(value)) &&
+      Number(value) === sourceValue
+    ) {
+      const targetIndex = index - 1;
+      const targetResult = results[targetIndex];
+      if (
+        targetResult &&
+        String(targetResult.value ?? "").trim() !== "" &&
+        Number.isFinite(Number(targetResult.value))
+      ) {
+        return { sourceResult, targetIndex, targetResult };
+      }
+      return null;
+    }
+  }
+
+  return null;
 }
 
-function getParityOutcome(parity, result, flip = false) {
-  const side = getBaccaratSide(result);
-  if (!parity || !side) return null;
-  const isWin = (side === "banker") === (parity === "odd");
-  return isWin !== flip ? "win" : "loss";
-}
-
-function containsFourEightOrNine(value) {
-  return value !== null && value !== undefined && /[489]/.test(String(value));
-}
-
-function getPairCheckState(firstResult, secondResult) {
-  if (!firstResult || !secondResult) return null;
-  return containsFourEightOrNine(firstResult.value) ||
-    containsFourEightOrNine(secondResult.value)
-    ? "no"
-    : "yes";
+function FiveNumberTieTable({ tieWindows, coordinateResults, previousOccurrences }) {
+  const hasTieWindows = tieWindows.length > 0;
+  const latestResults = [
+    ...Array(Math.max(0, LATEST_RESULT_HEADINGS.length - coordinateResults.length)).fill(null),
+    ...coordinateResults.slice(-LATEST_RESULT_HEADINGS.length),
+  ].map((result) =>
+    result
+      ? {
+          number: result.value,
+          color: result.color,
+          pair: Array.isArray(result.markers) && result.markers.length > 0,
+        }
+      : { number: null, color: null, pair: false },
+  );
+  const latestResultsStart = coordinateResults.length - LATEST_RESULT_HEADINGS.length;
+  const latestLookups = latestResults.map((result, index) =>
+    result.number === null
+      ? null
+      : previousOccurrences[latestResultsStart + index] ?? null,
+  );
+  const recentMinusOneLookup =
+    latestLookups[LATEST_RESULT_HEADINGS.length - 2] ?? null;
+  const nextNumber = recentMinusOneLookup?.targetResult ?? null;
+  const nextNumberCellColor = nextNumber
+    ? getBaccaratColor(nextNumber.result, nextNumber.color)
+    : "#6b7280";
+  return (
+    <Box className="result-board baccarat-board five-number-tie-board">
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        justifyContent="space-between"
+        alignItems={{ xs: "flex-start", sm: "center" }}
+        spacing={1}
+        sx={{ mb: 2 }}
+      >
+        <Box>
+          <Typography variant="h6" sx={{ fontWeight: 800 }}>
+            Five-number Tie table
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Two results before and after each green/Tie result
+          </Typography>
+        </Box>
+        <Chip
+          className="result-summary-chip"
+          label={
+            hasTieWindows
+              ? `${tieWindows.length} Tie windows`
+              : "Latest live results"
+          }
+          size="small"
+        />
+      </Stack>
+      {!hasTieWindows && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          No complete Tie window was found in the live results. Showing the latest
+          seven results instead.
+        </Alert>
+      )}
+      {hasTieWindows && (
+      <Box className="five-number-table-scroll">
+        <table className="five-number-table tie-window-table">
+          <thead>
+            <tr>
+              <th scope="col">Tie position</th>
+              {["n-3", "n-2", "n-1 · Tie", "n", "n+1"].map((heading) => (
+                <th scope="col" key={heading}>
+                  {heading}
+                </th>
+              ))}
+              <th scope="col">Next number</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tieWindows.map((window) => (
+                <tr key={window.id}>
+                  <th scope="row">{`(${window.tieCoordinate?.x ?? "?"}, ${window.tieCoordinate?.y ?? "?"})`}</th>
+                {(Array.isArray(window.results) ? window.results : []).map(
+                  (result, index) => (
+                    <td
+                      className={index === 2 ? "tie-number-cell" : ""}
+                      key={`${window.id}-${index}`}
+                    >
+                      <Box
+                        className={`five-number-road-cell baccarat-cell${result.pair ? " paired" : ""}`}
+                        style={{
+                          "--result-color": getBaccaratColor(
+                            index === 2 ? "Tie" : "",
+                            result.color,
+                          ),
+                        }}
+                      >
+                        <Typography
+                          className="five-number-road-value baccarat-value"
+                          component="span"
+                        >
+                          {formatValue(result.number)}
+                        </Typography>
+                        {result.pair && (
+                          <Typography
+                            className="baccarat-pair-badge"
+                            component="span"
+                          >
+                            PAIR
+                          </Typography>
+                        )}
+                      </Box>
+                    </td>
+                  ),
+                )}
+                <td />
+                </tr>
+            ))}
+          </tbody>
+        </table>
+      </Box>
+      )}
+      <Box className="five-number-table-scroll">
+        <table className="five-number-table latest-round-table">
+          <thead>
+            <tr>
+              <th scope="col">Sequence</th>
+              {LATEST_RESULT_HEADINGS.map((heading) => (
+                <th scope="col" key={heading}>
+                  {heading}
+                </th>
+              ))}
+              <th scope="col">Next number</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Last number from Sequence</th>
+              {latestResults.map((result, index) => (
+                <td key={`latest-${index}`}>
+                  <Box
+                    className={`five-number-road-cell baccarat-cell${result.pair ? " paired" : ""}`}
+                    style={{
+                      "--result-color": getBaccaratColor("", result.color),
+                    }}
+                  >
+                    <Typography
+                      className="five-number-road-value baccarat-value"
+                      component="span"
+                    >
+                      {formatValue(result.number)}
+                    </Typography>
+                    {result.pair && (
+                      <Typography
+                        className="baccarat-pair-badge"
+                        component="span"
+                      >
+                        PAIR
+                      </Typography>
+                    )}
+                  </Box>
+                </td>
+              ))}
+              <td>
+                {nextNumber ? (
+                  <Box
+                    className={`five-number-road-cell baccarat-cell five-number-next-cell${Array.isArray(nextNumber.markers) && nextNumber.markers.length > 0 ? " paired" : ""}`}
+                    style={{ "--result-color": nextNumberCellColor }}
+                    title={`Number immediately before the previous occurrence of Recent -1 (${formatValue(recentMinusOneLookup.sourceResult.value)})`}
+                  >
+                    <Typography
+                      className="five-number-road-value baccarat-value"
+                      component="span"
+                    >
+                      {formatValue(nextNumber.value)}
+                    </Typography>
+                    {Array.isArray(nextNumber.markers) &&
+                      nextNumber.markers.length > 0 && (
+                        <Typography
+                          className="baccarat-pair-badge"
+                          component="span"
+                        >
+                          PAIR
+                        </Typography>
+                      )}
+                  </Box>
+                ) : (
+                  "-"
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Next number</th>
+              {latestLookups.map((lookup, index) => (
+                <td key={`previous-${index}`}>
+                  {lookup ? (
+                    <Box
+                      className={`five-number-road-cell baccarat-cell${Array.isArray(lookup.targetResult.markers) && lookup.targetResult.markers.length > 0 ? " paired" : ""}`}
+                      style={{
+                        "--result-color": getBaccaratColor(
+                          lookup.targetResult.result,
+                          lookup.targetResult.color,
+                        ),
+                      }}
+                      title={`Number immediately before the previous occurrence of ${LATEST_RESULT_HEADINGS[index]} (${formatValue(lookup.sourceResult.value)})`}
+                    >
+                      <Typography
+                        className="five-number-road-value baccarat-value"
+                        component="span"
+                      >
+                        {formatValue(lookup.targetResult.value)}
+                      </Typography>
+                      {Array.isArray(lookup.targetResult.markers) &&
+                        lookup.targetResult.markers.length > 0 && (
+                          <Typography
+                            className="baccarat-pair-badge"
+                            component="span"
+                          >
+                            PAIR
+                          </Typography>
+                        )}
+                    </Box>
+                  ) : (
+                    "-"
+                  )}
+                </td>
+              ))}
+              <td />
+            </tr>
+          </tbody>
+        </table>
+      </Box>
+    </Box>
+  );
 }
 
 export default function App() {
@@ -174,6 +401,43 @@ export default function App() {
         : [],
     [coordinateHistory],
   );
+  const previousOccurrences = useMemo(
+    () =>
+      coordinateResults.map((_, index) =>
+        findPreviousOccurrenceResult(coordinateResults, index),
+      ),
+    [coordinateResults],
+  );
+  const previousOccurrenceIndexes = useMemo(
+    () =>
+      new Set(
+        previousOccurrences
+          .filter(Boolean)
+          .map((occurrence) => occurrence.targetIndex),
+      ),
+    [previousOccurrences],
+  );
+  const recentPreviousOccurrences = useMemo(
+    () => [
+      ...Array(
+        Math.max(0, LATEST_RESULT_HEADINGS.length - previousOccurrences.length),
+      ).fill(null),
+      ...previousOccurrences.slice(-LATEST_RESULT_HEADINGS.length),
+    ],
+    [previousOccurrences],
+  );
+  const tieWindows = useMemo(
+    () =>
+      Array.isArray(historyData.tieWindows)
+        ? historyData.tieWindows.filter(
+            (window) =>
+              window &&
+              typeof window === "object" &&
+              Array.isArray(window.results),
+          )
+        : [],
+    [historyData.tieWindows],
+  );
   const rows = useMemo(
     () =>
       Array.isArray(historyData.parsedSvgRounds)
@@ -181,7 +445,6 @@ export default function App() {
         : [],
     [historyData],
   );
-
   const results = useMemo(
     () =>
       coordinateResults.length > 0
@@ -281,8 +544,8 @@ export default function App() {
       signals.push({
         id: "latest-results",
         precedingResults: [
-          ...Array(Math.max(0, 5 - coordinateResults.length)).fill(null),
-          ...coordinateResults.slice(-5),
+          ...Array(Math.max(0, 4 - coordinateResults.length)).fill(null),
+          ...coordinateResults.slice(-4),
         ],
         matchingResults: [],
         targetResult: null,
@@ -300,58 +563,6 @@ export default function App() {
     ...coordinateResults.map(
       (result, index) => getCoordinateIndex(result.x, index) + 1,
     ),
-  );
-  const paritySources = new Map(
-    coordinateResults.map((result, index) => [
-      `${getCoordinateIndex(result.x, index)},${getCoordinateIndex(result.y, 0)}`,
-      result,
-    ]),
-  );
-  const rowLastColumns = new Map();
-  coordinateResults.forEach((result, index) => {
-    const x = getCoordinateIndex(result.x, index);
-    const y = getCoordinateIndex(result.y, 0);
-    rowLastColumns.set(y, Math.max(rowLastColumns.get(y) ?? -1, x));
-  });
-  const predictionCells = Array.from({ length: baccaratRows }, (_, y) => {
-    const rowLastColumn = rowLastColumns.get(y) ?? baccaratColumns - 1;
-    const state =
-      rowLastColumn >= 1
-        ? getPairCheckState(
-            paritySources.get(`${rowLastColumn - 1},${y}`),
-            paritySources.get(`${rowLastColumn},${y}`),
-          )
-        : null;
-
-    return Array.from({ length: 10 }, (_, offset) => ({
-      x: rowLastColumn + offset + 1,
-      y,
-      state,
-    }));
-  }).flat();
-  const parityOutcomeCounts = coordinateResults.reduce(
-    (counts, result, index) => {
-      const x = getCoordinateIndex(result.x, index);
-      if (x < 2) return counts;
-      const y = getCoordinateIndex(result.y, 0);
-      const paritySource = paritySources.get(`${x - 2},${y}`);
-      const precedingResult = paritySources.get(`${x - 1},${y}`);
-      const pairCheckState = getPairCheckState(paritySource, precedingResult);
-      const parity = paritySource
-        ? getValueParity(paritySource.value)
-        : null;
-      const outcome =
-        pairCheckState === "yes"
-          ? getParityOutcome(
-              parity,
-              result.result,
-              isGreenBaccaratResult(precedingResult),
-            )
-          : null;
-      if (outcome) counts[outcome] += 1;
-      return counts;
-    },
-    { win: 0, loss: 0 },
   );
   const displayCount = coordinateResults.length || results.length;
   const updatedAt = historyData.time || lastFetchedAt || "Not available";
@@ -443,166 +654,20 @@ export default function App() {
               />
             </Stack>
 
+            {!loading && (
+              <FiveNumberTieTable
+                tieWindows={tieWindows}
+                coordinateResults={coordinateResults}
+                previousOccurrences={previousOccurrences}
+              />
+            )}
+
             {loading ? (
               <Stack alignItems="center" sx={{ py: 10 }}>
                 <CircularProgress />
               </Stack>
             ) : coordinateResults.length > 0 ? (
               <>
-                <Box className="result-board baccarat-board baccarat-parity-board">
-                  <Stack
-                    direction={{ xs: "column", md: "row" }}
-                    justifyContent="space-between"
-                    alignItems={{ xs: "flex-start", md: "center" }}
-                    spacing={2}
-                    sx={{ mb: 3 }}
-                  >
-                    <Box>
-                      <Typography variant="h6" sx={{ fontWeight: 800 }}>
-                        Baccarat Odd/Even road board
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        Odd or even classification of each result value
-                      </Typography>
-                    </Box>
-                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                      <Chip
-                        className="result-summary-chip"
-                        label={`${coordinateHistory.count} results`}
-                        size="small"
-                      />
-                      <Chip
-                        className="baccarat-total-chip win"
-                        label={`Wins · ${parityOutcomeCounts.win}`}
-                        size="small"
-                      />
-                      <Chip
-                        className="baccarat-total-chip loss"
-                        label={`Losses · ${parityOutcomeCounts.loss}`}
-                        size="small"
-                      />
-                      <Chip
-                        className="baccarat-parity-legend-chip odd"
-                        label="Odd"
-                        size="small"
-                      />
-                      <Chip
-                        className="baccarat-parity-legend-chip even"
-                        label="Even"
-                        size="small"
-                      />
-                    </Stack>
-                  </Stack>
-                  <Box className="baccarat-board-scroll">
-                    <Box
-                      className="baccarat-grid baccarat-parity-grid"
-                      style={{
-                        gridTemplateColumns: `repeat(${baccaratColumns + 10}, 64px)`,
-                        gridTemplateRows: `repeat(${baccaratRows}, 64px)`,
-                      }}
-                    >
-                      {coordinateResults.map((result, index) => {
-                        const x = getCoordinateIndex(result.x, index);
-                        const y = getCoordinateIndex(result.y, 0);
-                        const paritySource =
-                          x >= 2 ? paritySources.get(`${x - 2},${y}`) : null;
-                        const parity = paritySource
-                          ? getValueParity(paritySource.value)
-                          : null;
-                        const precedingResult =
-                          x >= 2 ? paritySources.get(`${x - 1},${y}`) : null;
-                        const recentPairState = getPairCheckState(
-                          paritySource,
-                          precedingResult,
-                        );
-                        const outcome =
-                          recentPairState === "yes"
-                            ? getParityOutcome(
-                                parity,
-                                result.result,
-                                isGreenBaccaratResult(precedingResult),
-                              )
-                            : null;
-
-                        return (
-                          <Box
-                            className="baccarat-cell baccarat-parity-cell"
-                            key={`${x}-${y}-${index}`}
-                            style={{
-                              gridColumn: x + 1,
-                              gridRow: y + 1,
-                              "--result-color": getBaccaratColor(
-                                result.result,
-                                result.color,
-                              ),
-                            }}
-                            title={`${result.result || "Unknown"} · ${result.value ?? "-"} · (${result.x ?? "?"}, ${result.y ?? "?"})${paritySource ? ` · ${parity || "unknown"} parity from (${x - 2}, ${y})` : ""}`}
-                          >
-                            {x >= 2 && (
-                              <>
-                                <Chip
-                                  className={`baccarat-parity-chip ${parity || "unknown"}`}
-                                  label={parity ? parity.toUpperCase() : "N/A"}
-                                  size="small"
-                                />
-                                {outcome && (
-                                  <Chip
-                                    className={`baccarat-outcome-chip ${outcome}`}
-                                    label={outcome.toUpperCase()}
-                                    size="small"
-                                  />
-                                )}
-                                {recentPairState && (
-                                  <Chip
-                                    className={`baccarat-pair-check-chip ${recentPairState}`}
-                                    label={recentPairState.toUpperCase()}
-                                    size="small"
-                                  />
-                                )}
-                              </>
-                            )}
-                            <Typography
-                              className="baccarat-coordinate"
-                              component="span"
-                            >
-                              {result.x ?? "?"},{result.y ?? "?"}
-                            </Typography>
-                            <Typography
-                              className="baccarat-value"
-                              component="span"
-                            >
-                              {result.value ?? "-"}
-                            </Typography>
-                          </Box>
-                        );
-                      })}
-                      {predictionCells.map(({ x, y, state }) => (
-                        <Box
-                          className={`baccarat-prediction-cell ${state || "unknown"}`}
-                          key={`prediction-${x}-${y}`}
-                          style={{
-                            gridColumn: x + 1,
-                            gridRow: y + 1,
-                          }}
-                          title={`Predicted state at (${x}, ${y}) based on the row's latest two values`}
-                        >
-                          <Typography
-                            className="baccarat-prediction-coordinate"
-                            component="span"
-                          >
-                            {x},{y}
-                          </Typography>
-                          <Chip
-                            className="baccarat-prediction-chip"
-                            label={state ? state.toUpperCase() : "N/A"}
-                            size="small"
-                          />
-                        </Box>
-                      ))}
-                    </Box>
-                  </Box>
-                </Box>
-
                 <Box className="result-board baccarat-board">
                 <Stack
                   direction={{ xs: "column", md: "row" }}
@@ -625,6 +690,16 @@ export default function App() {
                       label={`${coordinateHistory.count} results`}
                       size="small"
                     />
+                    {recentPreviousOccurrences.map((occurrence, index) =>
+                      occurrence ? (
+                        <Chip
+                          className="latest-previous-chip"
+                          key={`previous-occurrence-${index}`}
+                          label={`${LATEST_RESULT_HEADINGS[index]}: ${formatValue(occurrence.sourceResult.value)} → Previous: ${formatValue(occurrence.targetResult.value)}`}
+                          size="small"
+                        />
+                      ) : null,
+                    )}
                     {duplicatePairs.length > 0 && (
                       <Chip
                         className="pair-summary-chip"
@@ -758,17 +833,19 @@ export default function App() {
                         result.color,
                       );
                       const pairId = pairedResultIndexes.get(index);
+                      const isPreviousResult =
+                        previousOccurrenceIndexes.has(index);
 
                       return (
                         <Box
-                          className={`baccarat-cell${pairId ? " paired" : ""}`}
+                          className={`baccarat-cell${pairId ? " paired" : ""}${isPreviousResult ? " previous-result-highlight" : ""}`}
                           key={`${x}-${y}-${index}`}
                           style={{
                             gridColumn: x + 1,
                             gridRow: y + 1,
                             "--result-color": resultColor,
                           }}
-                          title={`${result.result || "Unknown"} · ${result.value ?? "-"} · (${result.x ?? "?"}, ${result.y ?? "?"})${pairId ? " · Matching value pair" : ""}`}
+                          title={`${result.result || "Unknown"} · ${result.value ?? "-"} · (${result.x ?? "?"}, ${result.y ?? "?"})${pairId ? " · Matching value pair" : ""}${isPreviousResult ? " · Previous-occurrence lookup match" : ""}`}
                         >
                           {pairId && (
                             <Typography
@@ -815,9 +892,32 @@ export default function App() {
                 </Box>
               </>
             ) : results.length === 0 ? (
-              <Alert severity="info">
-                No Baccarat results are available from the round-history API.
-              </Alert>
+              <>
+                <Box className="sequence-signals-panel">
+                  <Typography className="sequence-signals-title">
+                    Latest results · next
+                  </Typography>
+                  <Box className="sequence-signals-list">
+                    <Box className="sequence-signal pending">
+                      <Box className="sequence-signal-values">
+                        {Array.from({ length: 5 }, (_, index) => (
+                          <Typography
+                            className="sequence-signal-value target"
+                            component="span"
+                            key={`latest-empty-${index}`}
+                            title={index === 4 ? "Next result" : "Previous result"}
+                          >
+                            -
+                          </Typography>
+                        ))}
+                      </Box>
+                    </Box>
+                  </Box>
+                </Box>
+                <Alert severity="info">
+                  No Baccarat results are available from the round-history API.
+                </Alert>
+              </>
             ) : (
               <>
                 <Box className="result-board">

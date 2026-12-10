@@ -127,6 +127,25 @@
                 <button class="text-link" type="button" data-page="health">Explore wellness <span class="feather-icon" data-feather="arrow-right" aria-hidden="true"></span></button>
               </section>
 
+              <section class="dashboard-card climate-widget" data-card-key="climate">
+                <div class="card-heading"><div><p class="eyebrow">LOCAL CONDITIONS</p><h3>Weather near you</h3></div><button class="card-edit-button" type="button" data-action="hide-card" aria-label="Hide local weather card"><span class="feather-icon" data-feather="minus" aria-hidden="true"></span></button></div>
+                <div id="climateOverview" class="climate-overview" hidden>
+                  <span id="climateIcon" class="climate-icon feather-icon" data-feather="cloud" aria-hidden="true"></span>
+                  <div><strong id="climateTemperature" class="climate-temperature"></strong><small id="climateCondition" class="climate-condition"></small></div>
+                </div>
+                <p id="climateLocation" class="climate-location" hidden></p>
+                <p id="climateRain" class="climate-rain" role="status" aria-live="polite" hidden></p>
+                <section id="climateHourlyForecast" class="climate-hourly-forecast" aria-label="Hourly forecast through the end of today" hidden>
+                  <p class="climate-hourly-heading">Rest of today · hourly</p>
+                  <div id="climateHourlyList" class="climate-hourly-list" role="list"></div>
+                </section>
+                <p class="climate-traffic"><strong>Traffic:</strong> Unavailable — no live traffic source is configured.</p>
+                <p id="climateStatus" class="climate-status" role="status" aria-live="polite">Finding your local weather…</p>
+                <button id="climateLocationButton" class="primary-button climate-location-button" type="button">Refresh location</button>
+                <p class="climate-privacy">When the dashboard opens, coordinates are sent to Open-Meteo and OpenStreetMap. This app does not save them.</p>
+                <a id="climateAttribution" class="climate-attribution" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+              </section>
+
               <section class="dashboard-card" data-card-key="recent">
                 <div class="card-heading"><div><p class="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h3>Recently visited</h3></div><button class="card-edit-button" type="button" data-action="hide-card" aria-label="Hide recently visited card"><span class="feather-icon" data-feather="minus" aria-hidden="true"></span></button></div>
                 <div id="recentSites" class="site-list"></div>
@@ -215,18 +234,53 @@
           </section>
 
           <section id="financePage" class="app-page section-page" data-page-view="finance" hidden>
-            <div class="section-intro"><div><p class="eyebrow">A CLEARER VIEW OF YOUR MONEY</p><h2>Finance</h2><p class="muted">A calm place to understand your monthly rhythm.</p></div><span class="sample-badge">SAMPLE DATA · NOT CONNECTED</span></div>
-            <div class="stat-grid">
-              <article class="stat-card"><span class="stat-label">Available balance</span><strong>$8,420</strong><span class="stat-context">Sample value · no account linked</span></article>
-              <article class="stat-card"><span class="stat-label">Income this month</span><strong>$4,800</strong><span class="stat-context positive">＋ 6.2% vs. last month · sample</span></article>
-              <article class="stat-card"><span class="stat-label">Spending this month</span><strong>$2,148</strong><span class="stat-context">Sample value · no account linked</span></article>
-              <article class="stat-card"><span class="stat-label">Savings goal</span><strong>$3,250 <small>of $5,000</small></strong><div class="progress-track"><span style="width: 65%"></span></div><span class="stat-context">Illustrative progress</span></article>
+            <div class="section-intro"><div><p class="eyebrow">YOUR MONEY, IN ONE PLACE</p><h2>Finance</h2><p class="muted">Track your budget, cash flow and investments. Your entries stay on this device.</p></div><span class="sample-badge">PRIVATE · STORED LOCALLY</span></div>
+            <div class="stat-grid finance-stats">
+              <article class="stat-card"><span class="stat-label">Tracked assets</span><strong id="financeTotalAssets">$0.00</strong><span class="stat-context">Cash, gold, silver, funds & stocks</span></article>
+              <article class="stat-card"><span class="stat-label">Income this month</span><strong id="financeMonthlyIncome">$0.00</strong><span class="stat-context">From transactions you record</span></article>
+              <article class="stat-card"><span class="stat-label">Spending this month</span><strong id="financeMonthlySpending">$0.00</strong><span class="stat-context">From transactions you record</span></article>
+              <article class="stat-card"><span class="stat-label">Budget left this month</span><strong id="financeBudgetRemaining">$0.00</strong><span class="stat-context">Across your monthly category limits</span></article>
             </div>
-            <div class="content-grid">
-              <section class="dashboard-card chart-card"><div class="card-heading"><div><p class="eyebrow">CASH FLOW</p><h3>Monthly overview</h3></div><label class="select-wrap"><span class="visually-hidden">Chart period</span><select class="dashboard-select"><option>Last 6 months</option><option>This year</option></select></label></div><div class="chart-legend"><span><i class="legend-income"></i> Income</span><span><i class="legend-spending"></i> Spending</span><span class="sample-badge">SAMPLE</span></div><div class="bar-chart" aria-label="Sample income and spending by month"><div class="chart-column"><div class="bar-pair"><i style="height: 68%"></i><i style="height: 38%"></i></div><span>Jun</span></div><div class="chart-column"><div class="bar-pair"><i style="height: 54%"></i><i style="height: 42%"></i></div><span>Jul</span></div><div class="chart-column"><div class="bar-pair"><i style="height: 80%"></i><i style="height: 49%"></i></div><span>Aug</span></div><div class="chart-column"><div class="bar-pair"><i style="height: 62%"></i><i style="height: 34%"></i></div><span>Sep</span></div><div class="chart-column"><div class="bar-pair"><i style="height: 72%"></i><i style="height: 48%"></i></div><span>Oct</span></div><div class="chart-column"><div class="bar-pair"><i style="height: 88%"></i><i style="height: 56%"></i></div><span>Nov</span></div></div></section>
-              <section class="dashboard-card"><div class="card-heading"><div><p class="eyebrow">SPENDING PLAN</p><h3>Budget tracking</h3></div><span class="sample-badge">SAMPLE</span></div><div class="budget-list"><div><span>Home & bills</span><strong>$980 <small>/ $1,200</small></strong><div class="progress-track"><span style="width: 82%"></span></div></div><div><span>Food & dining</span><strong>$420 <small>/ $600</small></strong><div class="progress-track"><span style="width: 70%"></span></div></div><div><span>Everyday</span><strong>$188 <small>/ $400</small></strong><div class="progress-track"><span style="width: 47%"></span></div></div></div></section>
+            <section class="dashboard-card finance-assets-card">
+              <div class="card-heading"><div><p class="eyebrow">ASSETS & INVESTMENTS</p><h3>What you own</h3></div><span class="sample-note">Enter your own estimated values · no live prices</span></div>
+              <form id="financeAssetForm" class="finance-entry-form">
+                <label class="form-field">Asset type<select name="type" required><option value="Cash">Hard cash</option><option value="Gold">Gold</option><option value="Silver">Silver</option><option value="Funds">Funds</option><option value="Stocks">Stocks</option></select></label>
+                <label class="form-field">Name / note<input name="name" type="text" maxlength="60" placeholder="e.g. Wallet or index fund" required /></label>
+                <label class="form-field">Current value<input name="value" type="number" min="0.01" step="0.01" placeholder="0.00" required /></label>
+                <button class="primary-button" type="submit"><span class="feather-icon" data-feather="plus" aria-hidden="true"></span> Add asset</button>
+              </form>
+              <div id="financeAssetGroups" class="finance-asset-groups"></div>
+            </section>
+            <div class="finance-manager-grid">
+              <section class="dashboard-card">
+                <div class="card-heading"><div><p class="eyebrow">PLAN & CONTROL</p><h3>Monthly budgets</h3></div><span id="financeBudgetMonth" class="sample-note"></span></div>
+                <form id="financeBudgetForm" class="finance-entry-form finance-budget-form">
+                  <label class="form-field">Category<select name="category" required><option>Housing</option><option>Food</option><option>Transport</option><option>Utilities</option><option>Health</option><option>Shopping</option><option>Other</option></select></label>
+                  <label class="form-field">Monthly limit<input name="limit" type="number" min="0.01" step="0.01" placeholder="0.00" required /></label>
+                  <button class="primary-button" type="submit"><span class="feather-icon" data-feather="check" aria-hidden="true"></span> Set limit</button>
+                </form>
+                <div id="financeBudgetList" class="budget-list finance-budget-list"></div>
+              </section>
+              <section class="dashboard-card">
+                <div class="card-heading"><div><p class="eyebrow">MONEY IN & OUT</p><h3>Record transaction</h3></div></div>
+                <form id="financeTransactionForm" class="finance-transaction-form">
+                  <div class="form-row">
+                    <label class="form-field">Type<select name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label>
+                    <label class="form-field">Category<select name="category"><option>Housing</option><option>Food</option><option>Transport</option><option>Utilities</option><option>Health</option><option>Shopping</option><option>Other</option></select></label>
+                  </div>
+                  <label class="form-field">Description<input name="description" type="text" maxlength="80" placeholder="What was it for?" required /></label>
+                  <div class="form-row">
+                    <label class="form-field">Amount<input name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required /></label>
+                    <label class="form-field">Date<input name="date" type="date" required /></label>
+                  </div>
+                  <button class="primary-button" type="submit"><span class="feather-icon" data-feather="plus" aria-hidden="true"></span> Add transaction</button>
+                </form>
+              </section>
             </div>
-            <section class="dashboard-card transaction-card"><div class="card-heading"><div><p class="eyebrow">LATEST ACTIVITY</p><h3>Recent transactions</h3></div><span class="sample-note">All entries below are illustrative</span></div><div class="transaction-list"><div class="transaction-row"><span class="transaction-icon feather-icon" data-feather="coffee" aria-hidden="true"></span><span><strong>Coffee & Co.</strong><small>Today · Food & dining</small></span><strong>−$5.80</strong></div><div class="transaction-row"><span class="transaction-icon feather-icon" data-feather="trending-up" aria-hidden="true"></span><span><strong>Monthly pay</strong><small>Nov 14 · Income</small></span><strong class="positive">＋$4,800.00</strong></div><div class="transaction-row"><span class="transaction-icon feather-icon" data-feather="home" aria-hidden="true"></span><span><strong>Home utilities</strong><small>Nov 12 · Home & bills</small></span><strong>−$124.00</strong></div></div></section>
+            <section class="dashboard-card transaction-card">
+              <div class="card-heading"><div><p class="eyebrow">YOUR ACTIVITY</p><h3>Recent transactions</h3></div></div>
+              <div id="financeTransactionList" class="transaction-list"></div>
+            </section>
           </section>
 
           <section id="healthPage" class="app-page section-page" data-page-view="health" hidden>

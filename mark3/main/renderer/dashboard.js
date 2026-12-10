@@ -14,7 +14,21 @@
     sidebarCollapsed: "jarvis.dashboard.sidebarCollapsed",
     officeConfig: "jarvis.office.config",
     officeAttendance: "jarvis.office.attendance",
+    financeAssets: "jarvis.finance.assets",
+    financeTransactions: "jarvis.finance.transactions",
+    financeBudgets: "jarvis.finance.budgets",
   };
+
+  const FINANCE_ASSET_TYPES = ["Cash", "Gold", "Silver", "Funds", "Stocks"];
+  const FINANCE_CATEGORIES = [
+    "Housing",
+    "Food",
+    "Transport",
+    "Utilities",
+    "Health",
+    "Shopping",
+    "Other",
+  ];
 
   const pages = new Set([
     "dashboard",
@@ -60,6 +74,264 @@
     const day = String(date.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
   };
+
+  function getWeatherDescription(code) {
+    if (code === 0) return { text: "Clear sky", icon: "sun" };
+    if (code === 1) return { text: "Mostly clear", icon: "sun" };
+    if (code === 2) return { text: "Partly cloudy", icon: "cloud" };
+    if (code === 3) return { text: "Overcast", icon: "cloud" };
+    if (code === 45 || code === 48) return { text: "Fog", icon: "align-center" };
+    if ([51, 53, 55, 56, 57].includes(code)) {
+      return { text: "Drizzle", icon: "cloud-drizzle" };
+    }
+    if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code)) {
+      return { text: "Rain", icon: "cloud-rain" };
+    }
+    if ([71, 73, 75, 77, 85, 86].includes(code)) {
+      return { text: "Snow", icon: "cloud-snow" };
+    }
+    if ([95, 96, 99].includes(code)) {
+      return { text: "Thunderstorm", icon: "cloud-lightning" };
+    }
+    return { text: "Conditions unavailable", icon: "cloud" };
+  }
+
+  function getLocationLabel(place) {
+    const address = place.address || {};
+    const road =
+      address.road ||
+      address.pedestrian ||
+      address.footway ||
+      address.residential ||
+      address.path ||
+      address.cycleway;
+    const street = road
+      ? [address.house_number, road].filter(Boolean).join(" ")
+      : "";
+    const neighbourhood =
+      address.neighbourhood || address.suburb || address.city_district;
+    const city =
+      address.city || address.town || address.village || address.municipality;
+    const locality = [neighbourhood, city]
+      .filter((name, index, names) => name && names.indexOf(name) === index)
+      .join(", ");
+    return (
+      [street, locality].filter(Boolean).join(", ") ||
+      place.displayName?.split(",").slice(0, 2).join(",") ||
+      "Your current location"
+    );
+  }
+
+  function formatForecastHour(time) {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(`${time}:00Z`));
+  }
+
+  function renderHourlyForecast(hourly, currentTime) {
+    const section = document.getElementById("climateHourlyForecast");
+    const list = document.getElementById("climateHourlyList");
+    section.hidden = true;
+    list.replaceChildren();
+
+    if (
+      !hourly ||
+      typeof currentTime !== "string" ||
+      !Array.isArray(hourly.time) ||
+      !Array.isArray(hourly.temperature_2m) ||
+      !Array.isArray(hourly.precipitation_probability) ||
+      !Array.isArray(hourly.weather_code)
+    ) {
+      return false;
+    }
+
+    const currentDate = currentTime.slice(0, 10);
+    const currentHour = Number(currentTime.slice(11, 13));
+    const forecasts = hourly.time
+      .map((time, index) => ({
+        time,
+        temperature: hourly.temperature_2m[index],
+        rainChance: hourly.precipitation_probability[index],
+        weatherCode: hourly.weather_code[index],
+      }))
+      .filter(
+        (forecast) =>
+          typeof forecast.time === "string" &&
+          forecast.time.slice(0, 10) === currentDate &&
+          Number(forecast.time.slice(11, 13)) >= currentHour &&
+          Number.isFinite(forecast.temperature) &&
+          Number.isFinite(forecast.weatherCode),
+      );
+    if (!forecasts.length) return false;
+
+    forecasts.forEach((forecast) => {
+      const description = getWeatherDescription(forecast.weatherCode);
+      const item = makeElement("div", "climate-hourly-item");
+      item.setAttribute("role", "listitem");
+      item.setAttribute(
+        "aria-label",
+        `${formatForecastHour(forecast.time)}, ${Math.round(forecast.temperature)} degrees, ${description.text}, rain chance ${
+          Number.isFinite(forecast.rainChance)
+            ? `${Math.round(forecast.rainChance)}%`
+            : "unavailable"
+        }`,
+      );
+      item.append(
+        makeElement("span", "climate-hourly-time", formatForecastHour(forecast.time)),
+        makeFeatherIcon(description.icon, "climate-hourly-icon feather-icon"),
+        makeElement(
+          "strong",
+          "climate-hourly-temperature",
+          `${Math.round(forecast.temperature)}°`,
+        ),
+        makeElement(
+          "small",
+          "climate-hourly-rain",
+          `Rain ${Number.isFinite(forecast.rainChance) ? `${Math.round(forecast.rainChance)}%` : "—"}`,
+        ),
+      );
+      list.append(item);
+    });
+
+    section.hidden = false;
+    initializeFeatherIcons(section);
+    return true;
+  }
+
+  async function loadLocalClimate(position) {
+    const { latitude, longitude } = position.coords;
+    const weatherUrl = new URL("https://api.open-meteo.com/v1/forecast");
+    weatherUrl.search = new URLSearchParams({
+      latitude: String(latitude),
+      longitude: String(longitude),
+      current: "temperature_2m,weather_code,rain,showers",
+      hourly: "temperature_2m,precipitation_probability,weather_code",
+      forecast_days: "1",
+      timezone: "auto",
+    });
+
+    const [weatherResult, placeResult] = await Promise.allSettled([
+      fetch(weatherUrl),
+      window.electronAPI.reverseGeocode(latitude, longitude),
+    ]);
+    if (weatherResult.status === "rejected") throw weatherResult.reason;
+    const weatherResponse = weatherResult.value;
+    if (!weatherResponse.ok) {
+      throw new Error(`Weather service returned ${weatherResponse.status}.`);
+    }
+    const weather = await weatherResponse.json();
+    const current = weather.current;
+    if (
+      !current ||
+      !Number.isFinite(current.temperature_2m) ||
+      !Number.isFinite(current.weather_code) ||
+      !Number.isFinite(current.rain) ||
+      !Number.isFinite(current.showers)
+    ) {
+      throw new Error("Weather service returned incomplete current conditions.");
+    }
+
+    let locationLabel = "Your current location";
+    let placeUnavailable = false;
+    if (placeResult.status === "fulfilled") {
+      try {
+        const place = placeResult.value;
+        locationLabel = getLocationLabel(place);
+      } catch (error) {
+        placeUnavailable = true;
+        console.error("Unable to read the nearby place name:", error);
+      }
+    } else {
+      placeUnavailable = true;
+      if (placeResult.status === "rejected") {
+        console.error("Unable to look up the nearby place name:", placeResult.reason);
+      } else {
+        console.error("OpenStreetMap returned no usable street-level address.");
+      }
+    }
+
+    const description = getWeatherDescription(current.weather_code);
+    const isRaining =
+      current.rain > 0 ||
+      current.showers > 0 ||
+      [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(
+        current.weather_code,
+      );
+    const hourlyUnavailable = !renderHourlyForecast(
+      weather.hourly,
+      current.time,
+    );
+    if (hourlyUnavailable) {
+      console.error("Weather service returned no hourly forecast for today.");
+    }
+    document.getElementById("climateIcon").dataset.feather = description.icon;
+    document.getElementById("climateTemperature").textContent =
+      `${Math.round(current.temperature_2m)}°C`;
+    document.getElementById("climateCondition").textContent = description.text;
+    document.getElementById("climateLocation").textContent = locationLabel;
+    const rainStatus = document.getElementById("climateRain");
+    rainStatus.textContent = `Rain: ${isRaining ? "Yes" : "No"}`;
+    rainStatus.classList.toggle("is-raining", isRaining);
+    rainStatus.hidden = false;
+    document.getElementById("climateOverview").hidden = false;
+    document.getElementById("climateLocation").hidden = false;
+    const statusMessages = [];
+    if (placeUnavailable) {
+      statusMessages.push("Nearby street name unavailable.");
+    }
+    if (hourlyUnavailable) {
+      statusMessages.push("Hourly forecast unavailable.");
+    }
+    document.getElementById("climateStatus").textContent = statusMessages.length
+      ? statusMessages.join(" ")
+      : `Updated ${new Intl.DateTimeFormat(undefined, {
+          hour: "numeric",
+          minute: "2-digit",
+        }).format(new Date())}.`;
+    initializeFeatherIcons(document.getElementById("climateOverview"));
+  }
+
+  function requestCurrentClimate() {
+    const button = document.getElementById("climateLocationButton");
+    const status = document.getElementById("climateStatus");
+    if (!navigator.geolocation) {
+      status.textContent = "Location services are not available in this app.";
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = "Finding your location…";
+    status.textContent = "Waiting for location permission…";
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        status.textContent = "Getting local weather…";
+        try {
+          await loadLocalClimate(position);
+        } catch (error) {
+          console.error("Unable to load local climate:", error);
+          status.textContent =
+            "Couldn't load local weather. Check your connection and try again.";
+        } finally {
+          button.disabled = false;
+          button.textContent = "Refresh location";
+        }
+      },
+      (error) => {
+        console.error("Unable to read current location:", error);
+        const messages = {
+          1: "Location access was denied. Allow it in your app settings and try again.",
+          2: "Your location is currently unavailable. Check your device location settings.",
+          3: "Location lookup timed out. Please try again.",
+        };
+        status.textContent =
+          messages[error.code] || "Couldn't get your location. Please try again.";
+        button.disabled = false;
+        button.textContent = "Retry location";
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
+    );
+  }
 
   function updateTopbarDateTime() {
     const now = new Date();
@@ -112,6 +384,177 @@
     container.replaceChildren(makeElement("div", "empty-state", message));
   };
 
+  const formatFinanceAmount = (amount) =>
+    new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: "USD",
+    }).format(Number(amount) || 0);
+
+  const makeFinanceId = () =>
+    `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
+  function renderFinance() {
+    const now = new Date();
+    const monthKey = formatDateKey(now).slice(0, 7);
+    const monthTransactions = store.financeTransactions.filter((transaction) =>
+      transaction.date.startsWith(monthKey),
+    );
+    const monthlyIncome = monthTransactions
+      .filter((transaction) => transaction.type === "income")
+      .reduce((total, transaction) => total + Number(transaction.amount), 0);
+    const monthlySpending = monthTransactions
+      .filter((transaction) => transaction.type === "expense")
+      .reduce((total, transaction) => total + Number(transaction.amount), 0);
+    const totalAssets = store.financeAssets.reduce(
+      (total, asset) => total + Number(asset.value),
+      0,
+    );
+    const categorySpending = monthTransactions
+      .filter((transaction) => transaction.type === "expense")
+      .reduce((totals, transaction) => {
+        totals[transaction.category] =
+          (totals[transaction.category] || 0) + Number(transaction.amount);
+        return totals;
+      }, {});
+    const budgetRemaining = Object.entries(store.financeBudgets).reduce(
+      (total, [category, limit]) =>
+        total + Number(limit) - (categorySpending[category] || 0),
+      0,
+    );
+
+    document.getElementById("financeTotalAssets").textContent =
+      formatFinanceAmount(totalAssets);
+    document.getElementById("financeMonthlyIncome").textContent =
+      formatFinanceAmount(monthlyIncome);
+    document.getElementById("financeMonthlySpending").textContent =
+      formatFinanceAmount(monthlySpending);
+    document.getElementById("financeBudgetRemaining").textContent =
+      formatFinanceAmount(budgetRemaining);
+    document.getElementById("financeBudgetRemaining").classList.toggle(
+      "finance-over-budget",
+      budgetRemaining < 0,
+    );
+    document.getElementById("financeBudgetMonth").textContent =
+      new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(now);
+
+    const assetGroups = document.getElementById("financeAssetGroups");
+    assetGroups.replaceChildren();
+    FINANCE_ASSET_TYPES.forEach((type) => {
+      const assets = store.financeAssets.filter((asset) => asset.type === type);
+      const group = makeElement("section", "finance-asset-group");
+      const heading = makeElement("div", "finance-asset-heading");
+      heading.append(
+        makeElement("h4", "", type === "Cash" ? "Hard cash" : type),
+        makeElement(
+          "strong",
+          "",
+          formatFinanceAmount(
+            assets.reduce((total, asset) => total + Number(asset.value), 0),
+          ),
+        ),
+      );
+      group.append(heading);
+      if (!assets.length) {
+        group.append(makeElement("p", "muted finance-empty", "No holdings added"));
+      } else {
+        assets.forEach((asset) => {
+          const row = makeElement("div", "finance-asset-row");
+          const details = makeElement("span", "");
+          details.append(
+            makeElement("strong", "", asset.name),
+            makeElement("small", "", formatFinanceAmount(asset.value)),
+          );
+          const remove = makeElement("button", "finance-remove-button", "Remove");
+          remove.type = "button";
+          remove.dataset.financeAssetRemove = asset.id;
+          remove.setAttribute("aria-label", `Remove ${asset.name}`);
+          row.append(details, remove);
+          group.append(row);
+        });
+      }
+      assetGroups.append(group);
+    });
+
+    const budgetList = document.getElementById("financeBudgetList");
+    budgetList.replaceChildren();
+    const budgetCategories = Object.entries(store.financeBudgets);
+    if (!budgetCategories.length) {
+      showEmpty(budgetList, "Set a monthly limit to start planning your spending.");
+    } else {
+      budgetCategories.forEach(([category, limit]) => {
+        const spent = categorySpending[category] || 0;
+        const remaining = Number(limit) - spent;
+        const row = makeElement(
+          "div",
+          `finance-budget-row${remaining < 0 ? " is-over-budget" : ""}`,
+        );
+        const label = makeElement("span", "", category);
+        const amounts = makeElement("strong");
+        amounts.append(
+          document.createTextNode(formatFinanceAmount(spent)),
+          makeElement("small", "", ` / ${formatFinanceAmount(limit)}`),
+        );
+        const progress = makeElement("div", "progress-track");
+        const fill = makeElement("span");
+        fill.style.width = `${Math.min(100, (spent / Number(limit)) * 100)}%`;
+        progress.append(fill);
+        const footer = makeElement(
+          "small",
+          "finance-budget-remaining",
+          remaining < 0
+            ? `${formatFinanceAmount(Math.abs(remaining))} over`
+            : `${formatFinanceAmount(remaining)} left`,
+        );
+        const remove = makeElement("button", "finance-remove-button", "Remove");
+        remove.type = "button";
+        remove.dataset.financeBudgetRemove = category;
+        remove.setAttribute("aria-label", `Remove ${category} budget`);
+        row.append(label, amounts, progress, footer, remove);
+        budgetList.append(row);
+      });
+    }
+
+    const transactionList = document.getElementById("financeTransactionList");
+    transactionList.replaceChildren();
+    const recentTransactions = [...store.financeTransactions]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 30);
+    if (!recentTransactions.length) {
+      showEmpty(transactionList, "No transactions yet. Add income or an expense to get started.");
+    } else {
+      recentTransactions.forEach((transaction) => {
+        const row = makeElement("div", "transaction-row");
+        const icon = makeFeatherIcon(
+          transaction.type === "income" ? "trending-up" : "arrow-down-right",
+          "transaction-icon feather-icon",
+        );
+        const details = makeElement("span");
+        const date = parseDateKey(transaction.date);
+        const dateText = new Intl.DateTimeFormat(undefined, {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        }).format(date);
+        details.append(
+          makeElement("strong", "", transaction.description),
+          makeElement("small", "", `${dateText} · ${transaction.category}`),
+        );
+        const amount = makeElement(
+          "strong",
+          transaction.type === "income" ? "positive" : "",
+          `${transaction.type === "income" ? "+" : "−"}${formatFinanceAmount(transaction.amount)}`,
+        );
+        const remove = makeElement("button", "finance-remove-button", "Remove");
+        remove.type = "button";
+        remove.dataset.financeTransactionRemove = transaction.id;
+        remove.setAttribute("aria-label", `Remove ${transaction.description}`);
+        row.append(icon, details, amount, remove);
+        transactionList.append(row);
+      });
+    }
+    initializeFeatherIcons(document.getElementById("financePage"));
+  }
+
   const store = {
     bookmarks: load(keys.bookmarks, []),
     history: load(keys.history, []),
@@ -127,6 +570,9 @@
     produce: load(keys.produce, []),
     officeConfig: load(keys.officeConfig, null),
     officeAttendance: load(keys.officeAttendance, {}),
+    financeAssets: load(keys.financeAssets, []),
+    financeTransactions: load(keys.financeTransactions, []),
+    financeBudgets: load(keys.financeBudgets, {}),
   };
 
   if (!Array.isArray(store.bookmarks)) store.bookmarks = [];
@@ -135,9 +581,15 @@
   if (!Array.isArray(store.hiddenCards)) store.hiddenCards = [];
   if (!Array.isArray(store.events)) store.events = [];
   store.hiddenCards = store.hiddenCards.filter((key) =>
-    ["shortcuts", "schedule", "finance", "health", "recent", "bookmarks"].includes(
-      key,
-    ),
+    [
+      "shortcuts",
+      "schedule",
+      "finance",
+      "health",
+      "climate",
+      "recent",
+      "bookmarks",
+    ].includes(key),
   );
   store.bookmarks = store.bookmarks.filter(
     (item) => item && validWebUrl(item.url),
@@ -159,6 +611,39 @@
   if (!store.officeAttendance || typeof store.officeAttendance !== "object" || Array.isArray(store.officeAttendance)) {
     store.officeAttendance = {};
   }
+  if (!Array.isArray(store.financeAssets)) store.financeAssets = [];
+  store.financeAssets = store.financeAssets.filter(
+    (asset) =>
+      asset &&
+      typeof asset.id === "string" &&
+      FINANCE_ASSET_TYPES.includes(asset.type) &&
+      typeof asset.name === "string" &&
+      Number.isFinite(Number(asset.value)) &&
+      Number(asset.value) > 0,
+  );
+  if (!Array.isArray(store.financeTransactions)) store.financeTransactions = [];
+  store.financeTransactions = store.financeTransactions.filter(
+    (transaction) =>
+      transaction &&
+      typeof transaction.id === "string" &&
+      typeof transaction.description === "string" &&
+      (transaction.type === "income" || transaction.type === "expense") &&
+      FINANCE_CATEGORIES.includes(transaction.category) &&
+      Number.isFinite(Number(transaction.amount)) &&
+      Number(transaction.amount) > 0 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(transaction.date),
+  );
+  if (!store.financeBudgets || typeof store.financeBudgets !== "object" || Array.isArray(store.financeBudgets)) {
+    store.financeBudgets = {};
+  }
+  store.financeBudgets = Object.fromEntries(
+    Object.entries(store.financeBudgets).filter(
+      ([category, amount]) =>
+        FINANCE_CATEGORIES.includes(category) &&
+        Number.isFinite(Number(amount)) &&
+        Number(amount) > 0,
+    ),
+  );
 
   const OFFICE_TARGETS = [510, 420]; // 8h 30m (510m), 7h 00m (420m)
   const DEFAULT_OFFICE_CONFIG = {
@@ -926,6 +1411,7 @@
     }
 
     if (name === "dashboard") renderHome();
+    if (name === "finance") renderFinance();
     if (name === "calendar") renderCalendar();
     if (name === "food") renderFoodPage();
     requestAnimationFrame(resizeBrowserHost);
@@ -1774,6 +2260,117 @@
     document.querySelectorAll("[data-page]").forEach((button) => {
       button.addEventListener("click", () => setPage(button.dataset.page));
     });
+    document.getElementById("financeTransactionForm").elements.date.value =
+      formatDateKey(new Date());
+    document
+      .getElementById("financeAssetForm")
+      .addEventListener("submit", (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const value = Number(data.get("value"));
+        const type = String(data.get("type"));
+        const name = String(data.get("name")).trim();
+        if (
+          !FINANCE_ASSET_TYPES.includes(type) ||
+          !name ||
+          !Number.isFinite(value) ||
+          value <= 0
+        ) {
+          form.reportValidity();
+          return;
+        }
+        store.financeAssets.push({
+          id: makeFinanceId(),
+          type,
+          name,
+          value,
+        });
+        if (save(keys.financeAssets, store.financeAssets)) {
+          form.reset();
+          renderFinance();
+        }
+      });
+    document
+      .getElementById("financeBudgetForm")
+      .addEventListener("submit", (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const category = String(data.get("category"));
+        const limit = Number(data.get("limit"));
+        if (
+          !FINANCE_CATEGORIES.includes(category) ||
+          !Number.isFinite(limit) ||
+          limit <= 0
+        ) {
+          form.reportValidity();
+          return;
+        }
+        store.financeBudgets[category] = limit;
+        if (save(keys.financeBudgets, store.financeBudgets)) {
+          form.reset();
+          renderFinance();
+        }
+      });
+    document
+      .getElementById("financeTransactionForm")
+      .addEventListener("submit", (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const type = String(data.get("type"));
+        const category = String(data.get("category"));
+        const amount = Number(data.get("amount"));
+        const date = String(data.get("date"));
+        const description = String(data.get("description")).trim();
+        if (
+          (type !== "income" && type !== "expense") ||
+          !FINANCE_CATEGORIES.includes(category) ||
+          !Number.isFinite(amount) ||
+          amount <= 0 ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+          !description
+        ) {
+          form.reportValidity();
+          return;
+        }
+        store.financeTransactions.push({
+          id: makeFinanceId(),
+          type,
+          category,
+          amount,
+          date,
+          description,
+        });
+        if (save(keys.financeTransactions, store.financeTransactions)) {
+          form.reset();
+          form.elements.date.value = formatDateKey(new Date());
+          renderFinance();
+        }
+      });
+    document.getElementById("financeAssetGroups").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-finance-asset-remove]");
+      if (!button) return;
+      store.financeAssets = store.financeAssets.filter(
+        (asset) => asset.id !== button.dataset.financeAssetRemove,
+      );
+      if (save(keys.financeAssets, store.financeAssets)) renderFinance();
+    });
+    document.getElementById("financeBudgetList").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-finance-budget-remove]");
+      if (!button) return;
+      delete store.financeBudgets[button.dataset.financeBudgetRemove];
+      if (save(keys.financeBudgets, store.financeBudgets)) renderFinance();
+    });
+    document.getElementById("financeTransactionList").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-finance-transaction-remove]");
+      if (!button) return;
+      store.financeTransactions = store.financeTransactions.filter(
+        (transaction) => transaction.id !== button.dataset.financeTransactionRemove,
+      );
+      if (save(keys.financeTransactions, store.financeTransactions)) renderFinance();
+    });
     document.querySelector(".brand").addEventListener("click", (event) => {
       event.preventDefault();
       setPage("dashboard");
@@ -1847,6 +2444,15 @@
         event.preventDefault();
         const query = document.getElementById("dashboardSearch").value.trim();
         if (query) navigateTo(query);
+      });
+    document
+      .getElementById("climateLocationButton")
+      .addEventListener("click", requestCurrentClimate);
+    document
+      .getElementById("climateAttribution")
+      .addEventListener("click", (event) => {
+        event.preventDefault();
+        navigateTo(event.currentTarget.href);
       });
 
     document.querySelectorAll(".quick-action").forEach((button) => {
@@ -2193,6 +2799,9 @@
     renderCalendar();
     initOfficeTimer();
     setPage("dashboard");
+    if (!document.querySelector('[data-card-key="climate"]').hidden) {
+      requestCurrentClimate();
+    }
     window.setInterval(checkReminders, 30000);
   }
 

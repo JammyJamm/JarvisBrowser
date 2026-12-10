@@ -122,296 +122,296 @@ test("renders saved coordinate history on the Baccarat board", async () => {
   expect(screen.getByText("Banker · 1")).toBeInTheDocument();
   expect(screen.getByText("Player · 1")).toBeInTheDocument();
   expect(
-    container.querySelectorAll(
-      ".baccarat-grid:not(.baccarat-parity-grid) .baccarat-cell",
-    ),
+    container.querySelectorAll(".baccarat-grid .baccarat-cell"),
   ).toHaveLength(2);
   expect(
-    container.querySelector(
-      ".baccarat-grid:not(.baccarat-parity-grid)",
-    ).style.gridTemplateColumns,
+    container.querySelector(".baccarat-grid").style.gridTemplateColumns,
   ).toBe("repeat(2, 64px)");
-  expect(container.querySelectorAll(".baccarat-value")[0]).toHaveTextContent(
-    "4",
-  );
+  expect(
+    container.querySelector(
+      ".baccarat-grid .baccarat-value",
+    ),
+  ).toHaveTextContent("4");
   expect(container.querySelectorAll(".baccarat-marker")).toHaveLength(1);
 });
 
-test("shows source-value parity two columns to the right on the same row", async () => {
+test("highlights the bead immediately before the previous occurrence of Recent -1", async () => {
   mockRoundHistory({
     success: true,
     coordinateHistory: {
       found: true,
-      count: 9,
+      count: 6,
       results: [
-        { x: 0, y: 0, result: "Banker", value: "7", markers: [] },
-        { x: 1, y: 0, result: "Player", value: "8", markers: [] },
-        { x: 2, y: 0, result: "Banker", value: "8", markers: [] },
-        { x: 3, y: 0, result: "Player", value: "7", markers: [] },
-        { x: 4, y: 0, result: "Banker", value: "6", markers: [] },
-        { x: 0, y: 1, result: "Player", value: "8", markers: [] },
-        { x: 1, y: 1, result: "Banker", value: "7", markers: [] },
-        { x: 2, y: 1, result: "Banker", value: "9", markers: [] },
-        { x: 3, y: 1, result: "Player", value: "9", markers: [] },
+        { x: 0, y: 0, result: "Banker", value: "4", color: "#EC2024", markers: [] },
+        {
+          x: 1,
+          y: 0,
+          result: "Player",
+          value: "6",
+          color: "#2475D0",
+          markers: [{ fill: "#EC2024", cx: "4", cy: "4", r: "2" }],
+        },
+        { x: 2, y: 0, result: "Player", value: "6", color: "#2475D0", markers: [] },
+        { x: 3, y: 0, result: "Banker", value: "7", color: "#EC2024", markers: [] },
+        { x: 4, y: 0, result: "Tie", value: "6", color: "#27A36A", markers: [] },
+        { x: 5, y: 0, result: "Banker", value: "5", color: "#EC2024", markers: [] },
       ],
     },
   });
-
   const { container } = render(<App />);
 
   expect(
-    await screen.findByText("Baccarat Odd/Even road board"),
+    await screen.findByText("Recent -1: 6 → Previous: 6"),
   ).toBeInTheDocument();
-  expect(screen.getByText("Wins · 0")).toBeInTheDocument();
-  expect(screen.getByText("Losses · 0")).toBeInTheDocument();
-  expect(
-    container.querySelector(".baccarat-parity-board").compareDocumentPosition(
-      container.querySelector(".baccarat-board:not(.baccarat-parity-board)"),
-    ) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  expect(
-    Array.from(
-      container.querySelectorAll(".baccarat-parity-chip"),
-      (chip) => ({
-        cell: chip.closest(".baccarat-parity-cell").style.gridColumn,
-        label: chip.textContent,
-        parity: chip.classList.contains("odd")
-          ? "odd"
-          : chip.classList.contains("even")
-            ? "even"
-            : "unknown",
-      }),
-    ),
-  ).toEqual([
-    { cell: "3", label: "ODD", parity: "odd" },
-    { cell: "4", label: "EVEN", parity: "even" },
-    { cell: "5", label: "EVEN", parity: "even" },
-    { cell: "3", label: "EVEN", parity: "even" },
-    { cell: "4", label: "ODD", parity: "odd" },
-  ]);
-  expect(
-    Array.from(
-      container.querySelectorAll(".baccarat-outcome-chip"),
-      (chip) => ({
-        cell: chip.closest(".baccarat-parity-cell").style.gridColumn,
-        row: chip.closest(".baccarat-parity-cell").style.gridRow,
-        state: chip.textContent.toLowerCase(),
-      }),
-    ),
-  ).toEqual([]);
-  expect(
-    Array.from(
-      container.querySelectorAll(".baccarat-prediction-cell"),
-      (cell) => cell.querySelector(".baccarat-prediction-chip").textContent,
-    ),
-  ).toEqual([...Array(10).fill("YES"), ...Array(10).fill("NO")]);
-  expect(
-    Array.from(
-      container.querySelectorAll(".baccarat-prediction-cell"),
-      (cell) => [cell.style.gridColumn, cell.style.gridRow],
-    ),
-  ).toEqual([
-    ...Array.from({ length: 10 }, (_, index) => [
-      String(index + 6),
-      "1",
-    ]),
-    ...Array.from({ length: 10 }, (_, index) => [
-      String(index + 5),
-      "2",
-    ]),
-  ]);
-  expect(
-    container.querySelectorAll(
-      ".baccarat-parity-cell[style*='grid-column: 1'] .baccarat-parity-chip, .baccarat-parity-cell[style*='grid-column: 2'] .baccarat-parity-chip",
-    ),
-  ).toHaveLength(0);
+  const beads = container.querySelectorAll(".baccarat-grid .baccarat-cell");
+  expect(beads).toHaveLength(6);
+  expect(beads[1]).toHaveClass("previous-result-highlight");
+  expect(beads[1].querySelector(".baccarat-value")).toHaveTextContent("6");
+  expect(beads[1].style.getPropertyValue("--result-color")).toBe("#2475D0");
+  expect(beads[1].querySelectorAll(".baccarat-marker")).toHaveLength(1);
+  expect(beads[1].style.gridColumn).toBe("2");
+  expect(beads[1].style.gridRow).toBe("1");
+  expect(beads[5]).not.toHaveClass("previous-result-highlight");
 });
 
-test("shows NO when either preceding value contains 4, 8, or 9", async () => {
+test("renders saved five-number Tie windows with number, color, and pair", async () => {
   mockRoundHistory({
     success: true,
-    coordinateHistory: {
-      found: true,
-      count: 16,
-      results: [
-        { x: 0, y: 0, result: "Banker", value: "17", markers: [] },
-        { x: 1, y: 0, result: "Player", value: "2", markers: [] },
-        { x: 2, y: 0, result: "Banker", value: "4", markers: [] },
-        { x: 3, y: 0, result: "Player", value: "5", markers: [] },
-        { x: 0, y: 1, result: "Banker", value: "6", markers: [] },
-        { x: 1, y: 1, result: "Player", value: "9", markers: [] },
-        { x: 2, y: 1, result: "Banker", value: "3", markers: [] },
-        { x: 2, y: 2, result: "Player", value: "7", markers: [] },
-        { x: 0, y: 3, result: "Banker", value: "1", markers: [] },
-        { x: 1, y: 3, result: "Player", value: "4", markers: [] },
-        { x: 2, y: 3, result: "Banker", value: "2", markers: [] },
-        { x: 0, y: 4, result: "Banker", value: "7", markers: [] },
-        { x: 1, y: 4, result: "Player", value: "3", markers: [] },
-        { x: 2, y: 4, result: "Banker", value: "5", markers: [] },
-        { x: 3, y: 4, result: "Player", value: "5", markers: [] },
-        { x: 4, y: 4, result: "Banker", value: "5", markers: [] },
-      ],
-    },
+    tieWindows: [
+      {
+        id: "tie-2-0",
+        tieCoordinate: { x: 2, y: 0 },
+        results: [
+          { number: 2, color: "#ec2024", pair: false },
+          { number: 5, color: "#2475d0", pair: true },
+          { number: 7, color: "#27a36a", pair: false },
+          { number: 3, color: "#ec2024", pair: false },
+          { number: 8, color: "#2475d0", pair: true },
+        ],
+      },
+    ],
   });
 
   const { container } = render(<App />);
 
-  expect(
-    await screen.findByText("Baccarat Odd/Even road board"),
-  ).toBeInTheDocument();
-  expect(screen.getByText("Wins · 3")).toBeInTheDocument();
-  expect(screen.getByText("Losses · 1")).toBeInTheDocument();
+  expect(await screen.findByText("Five-number Tie table")).toBeInTheDocument();
+  expect(screen.getByText("1 Tie windows")).toBeInTheDocument();
   expect(
     Array.from(
-      container.querySelectorAll(".baccarat-prediction-cell"),
-      (cell) => cell.querySelector(".baccarat-prediction-chip").textContent,
+      container.querySelectorAll(".tie-window-table thead th"),
+      (cell) => cell.textContent,
     ),
   ).toEqual([
-    ...Array(10).fill("NO"),
-    ...Array(10).fill("NO"),
-    ...Array(10).fill("N/A"),
-    ...Array(10).fill("NO"),
-    ...Array(10).fill("YES"),
+    "Tie position",
+    "n-3",
+    "n-2",
+    "n-1 · Tie",
+    "n",
+    "n+1",
+    "Next number",
   ]);
+  const rows = container.querySelectorAll(".tie-window-table tbody tr");
+  expect(rows).toHaveLength(1);
+  expect(rows[0].querySelectorAll("td")).toHaveLength(6);
+  const cells = Array.from(rows[0].querySelectorAll("td"));
+  expect(cells).toHaveLength(6);
   expect(
     Array.from(
-      container.querySelectorAll(".baccarat-pair-check-chip"),
-      (chip) => ({
-        cell: chip.closest(".baccarat-parity-cell").style.gridColumn,
-        row: chip.closest(".baccarat-parity-cell").style.gridRow,
-        state: chip.textContent,
-        color: chip.classList.contains("no") ? "gray" : "yes",
-      }),
+      cells.slice(0, 5),
+      (cell) => cell.querySelector(".five-number-road-value").textContent,
     ),
-  ).toEqual([
-    { cell: "3", row: "1", state: "YES", color: "yes" },
-    { cell: "4", row: "1", state: "NO", color: "gray" },
-    { cell: "3", row: "2", state: "NO", color: "gray" },
-    { cell: "3", row: "4", state: "NO", color: "gray" },
-    { cell: "3", row: "5", state: "YES", color: "yes" },
-    { cell: "4", row: "5", state: "YES", color: "yes" },
-    { cell: "5", row: "5", state: "YES", color: "yes" },
-  ]);
+  ).toEqual(["2", "5", "7", "3", "8"]);
+  expect(cells[0].querySelector(".five-number-road-cell")).toHaveClass(
+    "baccarat-cell",
+  );
   expect(
-    Array.from(
-      container.querySelectorAll(".baccarat-outcome-chip"),
-      (chip) => ({
-        cell: chip.closest(".baccarat-parity-cell").style.gridColumn,
-        row: chip.closest(".baccarat-parity-cell").style.gridRow,
-        state: chip.textContent.toLowerCase(),
-      }),
+    cells[0].querySelector(".five-number-road-cell").style.getPropertyValue(
+      "--result-color",
     ),
-  ).toEqual([
-    { cell: "3", row: "1", state: "win" },
-    { cell: "3", row: "5", state: "win" },
-    { cell: "4", row: "5", state: "loss" },
-    { cell: "5", row: "5", state: "win" },
-  ]);
-  expect(
-    container.querySelectorAll(
-      ".baccarat-parity-cell[style*='grid-column: 3'][style*='grid-row: 3'] .baccarat-pair-check-chip",
-    ),
-  ).toHaveLength(0);
+  ).toBe("#ec2024");
+  expect(cells[1].querySelector(".five-number-road-cell")).toHaveClass("paired");
+  expect(cells[1].querySelector(".baccarat-pair-badge")).toHaveTextContent(
+    "PAIR",
+  );
+  expect(cells[2]).toHaveClass("tie-number-cell");
+  expect(cells[0]).not.toHaveTextContent("#ec2024");
+  expect(cells[0]).not.toHaveTextContent("Pair: No");
+  expect(cells[2]).not.toHaveTextContent("Pair: No");
 });
 
-test("replaces a gray prediction cell with the arriving API result", async () => {
-  const firstResponse = {
+test("shows Recent -6 through Latest when there is no complete Tie window", async () => {
+  mockRoundHistory({
     success: true,
     coordinateHistory: {
       found: true,
       count: 3,
       results: [
-        { x: 0, y: 0, result: "Banker", value: "1", markers: [] },
-        { x: 1, y: 0, result: "Player", value: "2", markers: [] },
-        { x: 2, y: 0, result: "Banker", value: "3", markers: [] },
+        { x: 0, y: 0, value: "4", result: "Banker", markers: [] },
+        { x: 1, y: 0, value: "7", result: "Player", markers: [] },
+        { x: 2, y: 0, value: "2", result: "Banker", markers: [] },
       ],
     },
-  };
-  const secondResponse = {
-    success: true,
-    coordinateHistory: {
-      found: true,
-      count: 4,
-      results: [
-        ...firstResponse.coordinateHistory.results,
-        { x: 3, y: 0, result: "Player", value: "5", markers: [] },
-      ],
-    },
-  };
-  mockFetch
-    .mockResolvedValueOnce({
-      ok: true,
-      json: async () => firstResponse,
-    })
-    .mockResolvedValueOnce({
-      ok: true,
-      json: async () => secondResponse,
-    });
+  });
 
   const { container } = render(<App />);
 
-  expect(await screen.findByText("Baccarat Odd/Even road board")).toBeInTheDocument();
   expect(
-    container.querySelector(
-      ".baccarat-prediction-cell[style*='grid-column: 4']",
+    await screen.findByText(
+      "No complete Tie window was found in the live results. Showing the latest seven results instead.",
     ),
-  ).toHaveTextContent("YES");
-
-  fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
-
-  await waitFor(() => {
-    expect(
-      container.querySelector(
-        ".baccarat-parity-grid .baccarat-cell[style*='grid-column: 4'] .baccarat-value",
+  ).toBeInTheDocument();
+  expect(
+    Array.from(
+      container.querySelectorAll(
+        ".latest-round-table tbody tr:first-child td .five-number-road-value",
       ),
-    ).toHaveTextContent("5");
-  });
-  expect(
-    container.querySelector(
-      ".baccarat-prediction-cell[style*='grid-column: 5']",
+      (tile) => tile.textContent,
     ),
-  ).toHaveTextContent("YES");
+  ).toEqual(["-", "-", "-", "-", "4", "7", "2"]);
   expect(
-    container.querySelector(
-      ".baccarat-prediction-cell[style*='grid-column: 4']",
-    ),
-  ).toBeNull();
+    container.querySelector(".latest-round-table tbody th"),
+  ).toHaveTextContent("Last number from Sequence");
 });
 
-test("flips win/loss for a green previous result and updates totals", async () => {
+test("uses Recent -1 for the previous-occurrence lookup and displays it under Recent -1", async () => {
+  const values = ["4", "6", "9", "6", "9", "8", "9", "4"];
+  mockRoundHistory({
+    success: true,
+    svgRounds: [values],
+    coordinateHistory: {
+      found: true,
+      count: values.length,
+      results: values.map((value, x) => ({
+        x,
+        y: 0,
+        value,
+        result: x % 2 === 0 ? "Banker" : "Player",
+        markers:
+          x === 3
+            ? [{ fill: "#EC2024", cx: "4", cy: "4", r: "2" }]
+            : [],
+      })),
+    },
+  });
+
+  const { container } = render(<App />);
+
+  expect(
+    await screen.findByText("Recent -1: 9 → Previous: 6"),
+  ).toBeInTheDocument();
+  const headings = Array.from(
+    container.querySelectorAll(".latest-round-table thead th"),
+    (heading) => heading.textContent,
+  );
+  expect(headings).toEqual([
+    "Sequence",
+    "Recent -6",
+    "Recent -5",
+    "Recent -4",
+    "Recent -3",
+    "Recent -2",
+    "Recent -1",
+    "Latest",
+    "Next number",
+  ]);
+  const latestRow = container.querySelectorAll(
+    ".latest-round-table tbody tr",
+  )[0];
+  expect(latestRow.querySelector("th")).toHaveTextContent(
+    "Last number from Sequence",
+  );
+  const cells = latestRow.querySelectorAll("td");
+  expect(cells).toHaveLength(8);
+  expect(cells[5].querySelector(".five-number-road-value")).toHaveTextContent("9");
+  expect(cells[7].querySelector(".five-number-road-value")).toHaveTextContent("6");
+  expect(cells[7].querySelector(".five-number-road-cell").title).toContain(
+    "previous occurrence of Recent -1 (9)",
+  );
+  expect(cells[7].querySelector(".five-number-road-cell").style.getPropertyValue("--result-color")).toBe("#2475d0");
+  expect(
+    Array.from(
+      Array.from(cells).slice(0, 7),
+      (cell) => cell.querySelector(".five-number-road-value").textContent,
+    ),
+  ).toEqual(["6", "9", "6", "9", "8", "9", "4"]);
+  const nextRow = container.querySelectorAll(
+    ".latest-round-table tbody tr",
+  )[1];
+  expect(nextRow.querySelector("th")).toHaveTextContent("Next number");
+  expect(
+    Array.from(
+      Array.from(nextRow.querySelectorAll("td")).slice(0, 7),
+      (cell) => cell.querySelector(".five-number-road-value")?.textContent ?? "-",
+    ),
+  ).toEqual(["-", "-", "4", "6", "-", "6", "-"]);
+  expect(nextRow.querySelectorAll("td")[5]).toHaveTextContent("6");
+  expect(nextRow.querySelectorAll("td")[5].querySelector(".five-number-road-cell"))
+    .not.toHaveClass("five-number-next-mismatch");
+  expect(
+    nextRow.querySelectorAll("td")[5].querySelector(".baccarat-pair-badge"),
+  ).toHaveTextContent("PAIR");
+});
+
+test("uses the nearest previous occurrence and preserves the target bead color", async () => {
+  const values = ["7", "6", "9", "6", "9", "9", "4"];
+  mockRoundHistory({
+    success: true,
+    svgRounds: [values],
+    coordinateHistory: {
+      found: true,
+      count: values.length,
+      results: values.map((value, x) => ({
+        x,
+        y: 0,
+        value,
+        result: x % 2 === 0 ? "Banker" : "Player",
+        markers: [],
+      })),
+    },
+  });
+
+  const { container } = render(<App />);
+  expect(
+    await screen.findByText("Recent -1: 9 → Previous: 6"),
+  ).toBeInTheDocument();
+  const latestRow = container.querySelectorAll(
+    ".latest-round-table tbody tr",
+  )[0];
+  expect(latestRow.querySelectorAll("td")[5]).toHaveTextContent("9");
+  expect(
+    latestRow
+      .querySelectorAll("td")[7]
+      .querySelector(".five-number-road-cell")
+      .style.getPropertyValue("--result-color"),
+  ).toBe("#2475d0");
+  expect(
+    container.querySelectorAll(".baccarat-grid .previous-result-highlight"),
+  ).toHaveLength(3);
+  expect(
+    Array.from(
+      container.querySelectorAll(".baccarat-grid .previous-result-highlight"),
+      (bead) => bead.querySelector(".baccarat-value").textContent,
+    ),
+  ).toEqual(["7", "6", "6"]);
+});
+
+test("does not render the removed Odd/Even road boards", async () => {
   mockRoundHistory({
     success: true,
     coordinateHistory: {
       found: true,
-      count: 4,
-      results: [
-        { x: 0, y: 0, result: "Banker", value: "1", markers: [] },
-        { x: 1, y: 0, result: "Tie", value: "2", markers: [] },
-        { x: 2, y: 0, result: "Banker", value: "3", markers: [] },
-        { x: 3, y: 0, result: "Player", value: "3", markers: [] },
-      ],
+      count: 1,
+      results: [{ x: 0, y: 0, result: "Banker", value: "7", markers: [] }],
     },
   });
 
-  const { container } = render(<App />);
+  render(<App />);
 
+  expect(await screen.findByText("Baccarat road board")).toBeInTheDocument();
+  expect(screen.queryByText("Baccarat Odd/Even road board")).toBeNull();
   expect(
-    await screen.findByText("Baccarat Odd/Even road board"),
-  ).toBeInTheDocument();
-  expect(screen.getByText("Wins · 1")).toBeInTheDocument();
-  expect(screen.getByText("Losses · 1")).toBeInTheDocument();
-  expect(
-    Array.from(
-      container.querySelectorAll(".baccarat-outcome-chip"),
-      (chip) => ({
-        column: chip.closest(".baccarat-parity-cell").style.gridColumn,
-        state: chip.textContent,
-      }),
-    ),
-  ).toEqual([
-    { column: "3", state: "LOSS" },
-    { column: "4", state: "WIN" },
-  ]);
+    screen.queryByText("Baccarat Odd/Even road board (No Win/Loss)"),
+  ).toBeNull();
 });
 
 test("highlights matching values without rendering the previous-results section", async () => {
@@ -610,6 +610,36 @@ test("shows placeholders when a matching pair has fewer than three prior results
       bankerSignal.parentElement.querySelectorAll(".sequence-signal-value"),
     ).map((tile) => tile.style.getPropertyValue("--result-color")),
   ).toEqual(["", "", "#2475d0", "#ec2024", "#2475d0", "#ec2024"]);
+});
+
+test("shows the latest-results-next placeholders when the live API has no results", async () => {
+  mockRoundHistory({
+    success: true,
+    dateId: "2026-12-05",
+    coordinateHistory: {
+      found: false,
+      count: 0,
+      results: [],
+    },
+  });
+
+  const { container } = render(<App />);
+
+  expect(
+    await screen.findByText("Latest results · next"),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/0 results · Last update:/)).toBeInTheDocument();
+  expect(
+    container.querySelectorAll(".sequence-signal.pending .sequence-signal-value"),
+  ).toHaveLength(5);
+  expect(
+    Array.from(
+      container.querySelectorAll(
+        ".sequence-signal.pending .sequence-signal-value",
+      ),
+      (tile) => tile.textContent,
+    ),
+  ).toEqual(["-", "-", "-", "-", "-"]);
 });
 
 test("shows round-history API errors instead of reading Firebase data", async () => {

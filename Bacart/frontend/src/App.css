@@ -519,114 +519,72 @@
   font-weight: 700 !important;
 }
 
-.baccarat-parity-board {
+.five-number-tie-board {
   margin-bottom: 20px;
 }
 
-.baccarat-total-chip.win {
-  border: 1px solid #4ade80 !important;
-  background: #14532d !important;
-  color: #f0fdf4 !important;
-  font-weight: 800 !important;
+.five-number-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid #33413f;
+  border-radius: 10px;
 }
 
-.baccarat-total-chip.loss {
-  border: 1px solid #fb7185 !important;
-  background: #881337 !important;
-  color: #fff1f2 !important;
-  font-weight: 800 !important;
+.five-number-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  color: #edf4f1;
+  text-align: center;
 }
 
-.baccarat-parity-legend-chip.odd,
-.baccarat-parity-chip.odd {
-  border: 1px solid #fcd34d !important;
-  background: #713f12 !important;
-  color: #fff7ed !important;
+.five-number-table th,
+.five-number-table td {
+  padding: 10px;
+  border-bottom: 1px solid #33413f;
+  border-right: 1px solid #33413f;
 }
 
-.baccarat-parity-legend-chip.even,
-.baccarat-parity-chip.even {
-  border: 1px solid #67e8f9 !important;
-  background: #164e63 !important;
-  color: #ecfeff !important;
+.five-number-table thead th {
+  background: #192321;
+  color: #b8c9c1;
+  font-size: 12px;
 }
 
-.baccarat-parity-chip.unknown {
-  border: 1px solid #94a3b8 !important;
-  background: #334155 !important;
-  color: #f1f5f9 !important;
+.five-number-table tbody th {
+  color: #b8c9c1;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
 }
 
-.baccarat-parity-chip {
-  position: absolute !important;
-  bottom: 3px;
-  left: 3px;
-  z-index: 1;
-  height: 16px !important;
-  border-radius: 999px !important;
-  font-size: 8px !important;
-  font-weight: 900 !important;
+.five-number-table .tie-number-cell {
+  background: rgba(39, 163, 106, 0.14);
 }
 
-.baccarat-parity-chip .MuiChip-label {
-  padding-right: 4px !important;
-  padding-left: 4px !important;
+.five-number-table td {
+  min-width: 116px;
+  vertical-align: top;
 }
 
-.baccarat-outcome-chip {
-  position: absolute !important;
-  right: 3px;
-  bottom: 3px;
-  z-index: 1;
-  height: 16px !important;
-  border-radius: 999px !important;
-  font-size: 8px !important;
-  font-weight: 900 !important;
+.five-number-road-cell {
+  width: 36px;
+  height: 36px;
+  margin: 0 auto;
 }
 
-.baccarat-outcome-chip .MuiChip-label {
-  padding-right: 4px !important;
-  padding-left: 4px !important;
+.five-number-next-cell.five-number-next-mismatch {
+  border-color: #6b7280;
+  background: #4b5563;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
 }
 
-.baccarat-outcome-chip.win {
-  border: 1px solid #4ade80 !important;
-  background: #14532d !important;
-  color: #f0fdf4 !important;
+.five-number-next-mismatch .baccarat-value {
+  color: #f3f4f6 !important;
 }
 
-.baccarat-outcome-chip.loss {
-  border: 1px solid #fb7185 !important;
-  background: #881337 !important;
-  color: #fff1f2 !important;
-}
-
-.baccarat-pair-check-chip {
-  position: absolute !important;
-  top: 3px;
-  right: 3px;
-  z-index: 1;
-  height: 16px !important;
-  border-radius: 999px !important;
-  font-size: 8px !important;
-  font-weight: 900 !important;
-}
-
-.baccarat-pair-check-chip .MuiChip-label {
-  padding-right: 4px !important;
-  padding-left: 4px !important;
-}
-
-.baccarat-pair-check-chip.no {
-  border: 1px solid #9ca3af !important;
-  background: #4b5563 !important;
-  color: #f9fafb !important;
-}
-
-.baccarat-pair-check-chip.yes {
-  border: 1px solid #4ade80 !important;
-  background: #14532d !important;
-  color: #f0fdf4 !important;
+.five-number-road-value {
+  color: #ffffff !important;
+  font-size: 19px !important;
 }
 
 .pair-summary-chip {
@@ -767,6 +725,23 @@
     0 3px 10px rgba(0, 0, 0, 0.22);
 }
 
+.baccarat-cell.previous-result-highlight {
+  outline: 3px solid #ffffff;
+  outline-offset: 4px;
+  box-shadow:
+    0 0 0 7px rgba(255, 213, 74, 0.8),
+    0 0 16px rgba(255, 213, 74, 0.9),
+    0 3px 10px rgba(0, 0, 0, 0.22);
+  z-index: 1;
+}
+
+.latest-previous-chip {
+  border-color: #d6a900 !important;
+  background-color: #fff7d6 !important;
+  color: #5f4b00 !important;
+  font-weight: 800 !important;
+}
+
 .baccarat-pair-badge {
   position: absolute;
   top: -7px;
@@ -789,40 +764,6 @@
   font-family: Consolas, "Courier New", monospace !important;
   font-size: 9px !important;
   line-height: 1 !important;
-}
-
-.baccarat-parity-cell .baccarat-coordinate {
-  top: 5px;
-}
-
-.baccarat-prediction-cell {
-  display: flex;
-  position: relative;
-  min-width: 64px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  border: 1px dashed #9ca3af;
-  border-radius: 50%;
-  background: #374151;
-}
-
-.baccarat-prediction-coordinate {
-  position: absolute;
-  top: 5px;
-  color: #d1d5db !important;
-  font-family: Consolas, "Courier New", monospace !important;
-  font-size: 8px !important;
-  line-height: 1 !important;
-}
-
-.baccarat-prediction-chip {
-  height: 18px !important;
-  border: 1px solid #9ca3af !important;
-  background: #4b5563 !important;
-  color: #f9fafb !important;
-  font-size: 8px !important;
-  font-weight: 900 !important;
 }
 
 .baccarat-board .baccarat-value {
