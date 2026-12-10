@@ -13,8 +13,11 @@
 //
 //==========================================================
 
-const { app, BrowserWindow, ipcMain, Menu, powerMonitor } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, net, powerMonitor } = require("electron");
 const path = require("path");
+const fs = require("node:fs/promises");
+const https = require("node:https");
+const { isIP } = require("node:net");
 const TabManager = require("./tab-manager.js");
 const { detectCurrentNetwork } = require("./network-monitor.js");
 
@@ -33,6 +36,166 @@ function getOfficeTimerService() {
     officeTimerServicePromise = import(serviceUrl);
   }
   return officeTimerServicePromise;
+}
+
+function getGoogleMapsDestination(expandedUrl) {
+  const decodedUrl = decodeURIComponent(expandedUrl).replace(/\+/g, " ");
+  const coordinatePatterns = [
+    {
+      expression: /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+    },
+    {
+      expression: /!2d(-?\d+(?:\.\d+)?)!3d(-?\d+(?:\.\d+)?)/,
+      reverse: true,
+    },
+    {
+      expression: /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+    },
+  ];
+
+  for (const { expression, reverse } of coordinatePatterns) {
+    const match = decodedUrl.match(expression);
+    if (match) {
+      return reverse ? `${match[2]},${match[1]}` : `${match[1]},${match[2]}`;
+    }
+  }
+
+  const url = new URL(expandedUrl);
+  const query = url.searchParams.get("query") || url.searchParams.get("q");
+  if (query) return query;
+
+  const segments = url.pathname.split("/").filter(Boolean);
+  const placeIndex = segments.indexOf("place");
+  const placeName = placeIndex >= 0 ? segments[placeIndex + 1] : "";
+  if (placeName) return decodeURIComponent(placeName.replace(/\+/g, " "));
+
+  throw new Error("Google Maps did not return a usable destination.");
+}
+
+function isNameResolutionError(error) {
+  const message =
+    error instanceof Error
+      ? `${error.message} ${error.cause?.message || ""}`
+      : String(error);
+  return /ERR_NAME_NOT_RESOLVED|ENOTFOUND/i.test(message);
+}
+
+async function getGooglePublicDnsAddress(hostname) {
+  const dnsUrl = new URL("https://dns.google/resolve");
+  dnsUrl.searchParams.set("name", hostname);
+  dnsUrl.searchParams.set("type", "A");
+  const response = await net.fetch(dnsUrl.href, {
+    headers: { Accept: "application/dns-json" },
+  });
+  if (!response.ok) {
+    throw new Error(`Google Public DNS returned ${response.status}.`);
+  }
+
+  const result = await response.json();
+  const answer = result.Answer?.find(
+    (record) => record.type === 1 && isIP(record.data) === 4,
+  );
+  if (!answer) {
+    throw new Error(`Google Public DNS returned no IPv4 address for ${hostname}.`);
+  }
+  return answer.data;
+}
+
+function requestHttpsUrl(url, address) {
+  return new Promise((resolve, reject) => {
+    const options = {
+      headers: { "User-Agent": "JarvisBrowser/1.0" },
+    };
+    if (address) {
+      options.lookup = (_hostname, lookupOptions, callback) => {
+        if (lookupOptions?.all) {
+          callback(null, [{ address, family: 4 }]);
+        } else {
+          callback(null, address, 4);
+        }
+      };
+    }
+
+    const request = https.request(url, options, (response) => {
+      response.resume();
+      response.once("end", () => {
+        resolve({
+          statusCode: response.statusCode || 0,
+          location: response.headers.location,
+        });
+      });
+      response.once("aborted", () => {
+        reject(new Error("Google Maps ended the response unexpectedly."));
+      });
+      response.once("error", reject);
+    });
+    request.setTimeout(15000, () => {
+      request.destroy(new Error("Google Maps request timed out."));
+    });
+    request.once("error", reject);
+    request.end();
+  });
+}
+
+async function requestGoogleMapsUrl(url, forcePublicDns = false) {
+  if (forcePublicDns) {
+    return requestHttpsUrl(url, await getGooglePublicDnsAddress(url.hostname));
+  }
+
+  try {
+    return await requestHttpsUrl(url);
+  } catch (error) {
+    if (!isNameResolutionError(error)) throw error;
+    return requestHttpsUrl(url, await getGooglePublicDnsAddress(url.hostname));
+  }
+}
+
+function isAllowedGoogleMapsHost(hostname) {
+  return (
+    hostname === "google.com" ||
+    hostname.endsWith(".google.com") ||
+    hostname === "goo.gl" ||
+    hostname === "maps.app.goo.gl"
+  );
+}
+
+function isExpandedGoogleMapsUrl(value) {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      (url.hostname === "google.com" || url.hostname.endsWith(".google.com"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function resolveGoogleMapsShortLinkWithPublicDns(shortLink) {
+  let currentUrl = new URL(shortLink.href);
+
+  for (let redirects = 0; redirects <= 10; redirects += 1) {
+    const response = await requestGoogleMapsUrl(currentUrl, redirects === 0);
+    if (response.statusCode >= 300 && response.statusCode < 400) {
+      if (!response.location) {
+        throw new Error("Google Maps redirected without a destination.");
+      }
+      currentUrl = new URL(response.location, currentUrl);
+      if (
+        currentUrl.protocol !== "https:" ||
+        !isAllowedGoogleMapsHost(currentUrl.hostname)
+      ) {
+        throw new Error("Google Maps redirected to an unexpected destination.");
+      }
+      continue;
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw new Error(`Google Maps link returned ${response.statusCode}.`);
+    }
+    return currentUrl.href;
+  }
+
+  throw new Error("Google Maps link redirected too many times.");
 }
 
 // Enable Chrome DevTools Protocol
@@ -271,7 +434,7 @@ ipcMain.handle(
       addressdetails: "1",
       zoom: "18",
     });
-    const response = await fetch(url, {
+    const response = await net.fetch(url.href, {
       headers: {
         "User-Agent": "JarvisBrowser/1.0",
         "Accept-Language": "en",
@@ -289,6 +452,93 @@ ipcMain.handle(
       displayName: place.display_name,
       address: place.address,
     };
+  },
+);
+
+ipcMain.handle("traffic:get-saved-home-location", async (event) => {
+  if (
+    !win ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== event.sender.mainFrame
+  ) {
+    throw new Error("Saved destinations are only available to the dashboard.");
+  }
+
+  const profilePath = path.join(__dirname, "..", "personal-information.json");
+  const profile = JSON.parse(await fs.readFile(profilePath, "utf8"));
+  const destination =
+    typeof profile.address === "string" ? profile.address.trim() : "";
+  let destinationUrl;
+  try {
+    destinationUrl = new URL(destination);
+  } catch {
+    throw new Error("The saved Bangalore home address is not a valid map link.");
+  }
+  if (destinationUrl.protocol !== "https:") {
+    throw new Error("The saved Bangalore home address must use HTTPS.");
+  }
+
+  return {
+    label: `${profile.city || "Home"} home`,
+    destination,
+  };
+});
+
+ipcMain.handle(
+  "traffic:resolve-destination",
+  async (event, mapLink) => {
+    if (
+      !win ||
+      win.isDestroyed() ||
+      event.sender !== win.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    ) {
+      throw new Error("Destination lookup is only available to the dashboard.");
+    }
+
+    let url;
+    try {
+      url = new URL(mapLink);
+    } catch {
+      throw new TypeError("The Google Maps destination link is invalid.");
+    }
+    if (
+      url.protocol !== "https:" ||
+      !["maps.app.goo.gl", "goo.gl"].includes(url.hostname)
+    ) {
+      throw new Error("Only Google Maps short links can be resolved.");
+    }
+
+    let expandedUrl;
+    try {
+      const response = await net.fetch(url.href, {
+        headers: { "User-Agent": "JarvisBrowser/1.0" },
+        redirect: "follow",
+      });
+      expandedUrl = response.url;
+      await response.body?.cancel();
+      if (!response.ok) {
+        throw new Error(`Google Maps link returned ${response.status}.`);
+      }
+    } catch (error) {
+      if (!isNameResolutionError(error)) throw error;
+      expandedUrl = await resolveGoogleMapsShortLinkWithPublicDns(url);
+    }
+
+    if (!isExpandedGoogleMapsUrl(expandedUrl)) {
+      expandedUrl = await resolveGoogleMapsShortLinkWithPublicDns(url);
+    }
+
+    const expanded = new URL(expandedUrl);
+    if (
+      expanded.protocol !== "https:" ||
+      (expanded.hostname !== "google.com" &&
+        !expanded.hostname.endsWith(".google.com"))
+    ) {
+      throw new Error("Google Maps redirected to an unexpected destination.");
+    }
+    return getGoogleMapsDestination(expandedUrl);
   },
 );
 

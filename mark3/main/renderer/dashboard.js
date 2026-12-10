@@ -75,6 +75,9 @@
     return `${year}-${month}-${day}`;
   };
 
+  let currentLocationCoordinates = null;
+  let savedHomeDestinationUnavailable = false;
+
   function getWeatherDescription(code) {
     if (code === 0) return { text: "Clear sky", icon: "sun" };
     if (code === 1) return { text: "Mostly clear", icon: "sun" };
@@ -120,6 +123,107 @@
       place.displayName?.split(",").slice(0, 2).join(",") ||
       "Your current location"
     );
+  }
+
+  function getTrafficDestination() {
+    const input = document.getElementById("trafficTo");
+    const value = input.value.trim();
+    return value === input.dataset.savedLabel
+      ? input.dataset.savedDestination
+      : value;
+  }
+
+  function isGoogleMapsShortLink(value) {
+    try {
+      const url = new URL(value);
+      return (
+        url.protocol === "https:" &&
+        ["maps.app.goo.gl", "goo.gl"].includes(url.hostname)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function updateTrafficFormState() {
+    const destination = getTrafficDestination();
+    const button = document.getElementById("trafficRouteButton");
+    const status = document.getElementById("trafficStatus");
+    button.disabled = !currentLocationCoordinates || !destination;
+
+    if (!currentLocationCoordinates) {
+      status.textContent = "Waiting for your current location…";
+    } else if (!destination) {
+      status.textContent = savedHomeDestinationUnavailable
+        ? "Saved home link unavailable. Enter a destination to continue."
+        : "Enter a destination to continue.";
+    } else {
+      status.textContent = "Ready. Google Maps will show live traffic for this route.";
+    }
+  }
+
+  async function loadSavedHomeLocation() {
+    const input = document.getElementById("trafficTo");
+    try {
+      const savedHome = await window.electronAPI.getSavedHomeLocation();
+      input.value = savedHome.label;
+      input.dataset.savedLabel = savedHome.label;
+      input.dataset.savedDestination = savedHome.destination;
+      savedHomeDestinationUnavailable = false;
+    } catch (error) {
+      console.error("Unable to load the saved Bangalore home link:", error);
+      input.placeholder = "Enter a destination";
+      savedHomeDestinationUnavailable = true;
+    }
+    updateTrafficFormState();
+  }
+
+  async function showTrafficRoute(event) {
+    event.preventDefault();
+    let destination = getTrafficDestination();
+    if (!currentLocationCoordinates || !destination) {
+      updateTrafficFormState();
+      return;
+    }
+
+    if (isGoogleMapsShortLink(destination)) {
+      const status = document.getElementById("trafficStatus");
+      const button = document.getElementById("trafficRouteButton");
+      status.textContent = "Resolving your saved home map pin…";
+      button.disabled = true;
+      try {
+        destination = await window.electronAPI.resolveTrafficDestination(
+          destination,
+        );
+        button.disabled = false;
+      } catch (error) {
+        console.error("Unable to resolve the saved home map pin:", error);
+        status.textContent =
+          "Google Maps couldn't resolve the saved pin on this network. Check DNS access or enter the full street address.";
+        button.disabled = false;
+        return;
+      }
+    }
+
+    const routeUrl = new URL("https://www.google.com/maps/dir/");
+    routeUrl.search = new URLSearchParams({
+      api: "1",
+      origin: `${currentLocationCoordinates.latitude},${currentLocationCoordinates.longitude}`,
+      destination,
+      travelmode: "driving",
+    });
+
+    const status = document.getElementById("trafficStatus");
+    status.textContent = "Opening Google Maps with live traffic…";
+    try {
+      setPage("browser");
+      document.getElementById("url").value = routeUrl.href;
+      await window.browserAPI.navigate(routeUrl.href);
+    } catch (error) {
+      console.error("Unable to open the live traffic route:", error);
+      status.textContent = "Couldn't open the route in Browser. Please try again.";
+      document.getElementById("trafficRouteButton").disabled = false;
+    }
   }
 
   function formatForecastHour(time) {
@@ -201,6 +305,7 @@
 
   async function loadLocalClimate(position) {
     const { latitude, longitude } = position.coords;
+    currentLocationCoordinates = { latitude, longitude };
     const weatherUrl = new URL("https://api.open-meteo.com/v1/forecast");
     weatherUrl.search = new URLSearchParams({
       latitude: String(latitude),
@@ -250,6 +355,8 @@
         console.error("OpenStreetMap returned no usable street-level address.");
       }
     }
+    document.getElementById("trafficFrom").value = locationLabel;
+    updateTrafficFormState();
 
     const description = getWeatherDescription(current.weather_code);
     const isRaining =
@@ -295,16 +402,29 @@
   function requestCurrentClimate() {
     const button = document.getElementById("climateLocationButton");
     const status = document.getElementById("climateStatus");
+    const trafficFrom = document.getElementById("trafficFrom");
     if (!navigator.geolocation) {
       status.textContent = "Location services are not available in this app.";
+      currentLocationCoordinates = null;
+      trafficFrom.value = "Location unavailable";
+      updateTrafficFormState();
       return;
     }
 
+    currentLocationCoordinates = null;
+    trafficFrom.value = "Finding current location…";
+    updateTrafficFormState();
     button.disabled = true;
     button.textContent = "Finding your location…";
     status.textContent = "Waiting for location permission…";
     navigator.geolocation.getCurrentPosition(
       async (position) => {
+        currentLocationCoordinates = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        };
+        trafficFrom.value = "Current location";
+        updateTrafficFormState();
         status.textContent = "Getting local weather…";
         try {
           await loadLocalClimate(position);
@@ -326,6 +446,9 @@
         };
         status.textContent =
           messages[error.code] || "Couldn't get your location. Please try again.";
+        currentLocationCoordinates = null;
+        trafficFrom.value = "Location unavailable";
+        updateTrafficFormState();
         button.disabled = false;
         button.textContent = "Retry location";
       },
@@ -587,6 +710,7 @@
       "finance",
       "health",
       "climate",
+      "traffic",
       "recent",
       "bookmarks",
     ].includes(key),
@@ -2454,6 +2578,15 @@
         event.preventDefault();
         navigateTo(event.currentTarget.href);
       });
+    document
+      .getElementById("trafficRouteForm")
+      .addEventListener("submit", showTrafficRoute);
+    document
+      .getElementById("trafficTo")
+      .addEventListener("input", () => {
+        savedHomeDestinationUnavailable = false;
+        updateTrafficFormState();
+      });
 
     document.querySelectorAll(".quick-action").forEach((button) => {
       button.addEventListener("click", () => navigateTo(button.dataset.url));
@@ -2798,8 +2931,12 @@
     renderHome();
     renderCalendar();
     initOfficeTimer();
+    loadSavedHomeLocation();
     setPage("dashboard");
-    if (!document.querySelector('[data-card-key="climate"]').hidden) {
+    if (
+      !document.querySelector('[data-card-key="climate"]').hidden ||
+      !document.querySelector('[data-card-key="traffic"]').hidden
+    ) {
       requestCurrentClimate();
     }
     window.setInterval(checkReminders, 30000);

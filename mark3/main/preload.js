@@ -6,6 +6,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   toggleMaximizeWindow: () => ipcRenderer.invoke("window-toggle-maximize"),
   closeWindow: () => ipcRenderer.invoke("window-close"),
   isWindowMaximized: () => ipcRenderer.invoke("window-is-maximized"),
+  getSavedHomeLocation: () =>
+    ipcRenderer.invoke("traffic:get-saved-home-location"),
+  resolveTrafficDestination: (mapLink) =>
+    ipcRenderer.invoke("traffic:resolve-destination", mapLink),
   reverseGeocode: (latitude, longitude) =>
     ipcRenderer.invoke("location-reverse-geocode", latitude, longitude),
   onWindowMaximized: (callback) => {

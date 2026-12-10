@@ -139,11 +139,21 @@
                   <p class="climate-hourly-heading">Rest of today · hourly</p>
                   <div id="climateHourlyList" class="climate-hourly-list" role="list"></div>
                 </section>
-                <p class="climate-traffic"><strong>Traffic:</strong> Unavailable — no live traffic source is configured.</p>
                 <p id="climateStatus" class="climate-status" role="status" aria-live="polite">Finding your local weather…</p>
                 <button id="climateLocationButton" class="primary-button climate-location-button" type="button">Refresh location</button>
                 <p class="climate-privacy">When the dashboard opens, coordinates are sent to Open-Meteo and OpenStreetMap. This app does not save them.</p>
                 <a id="climateAttribution" class="climate-attribution" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+              </section>
+
+              <section class="dashboard-card traffic-widget" data-card-key="traffic">
+                <div class="card-heading"><div><p class="eyebrow">DRIVING</p><h3>Live traffic</h3></div><button class="card-edit-button" type="button" data-action="hide-card" aria-label="Hide live traffic card"><span class="feather-icon" data-feather="minus" aria-hidden="true"></span></button></div>
+                <form id="trafficRouteForm" class="traffic-route-form">
+                  <label class="form-field">From<input id="trafficFrom" type="text" value="Finding current location…" readonly /></label>
+                  <label class="form-field">To<input id="trafficTo" type="text" maxlength="300" placeholder="Loading saved Bangalore home…" autocomplete="street-address" required /></label>
+                  <button id="trafficRouteButton" class="primary-button" type="submit" disabled>View live traffic</button>
+                </form>
+                <p id="trafficStatus" class="traffic-status" role="status" aria-live="polite">Loading your current location and saved home destination…</p>
+                <p class="traffic-privacy">Google Maps opens in Browser and receives your current location and destination when you view the route.</p>
               </section>
 
               <section class="dashboard-card" data-card-key="recent">
