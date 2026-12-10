@@ -96,6 +96,9 @@ import { formatNavigationTarget } from "@jarvis/browser-core";
 
   async function notifyBackendActiveTab(url, title = "", tabId = "") {
     const backendUrl = getBackendUrl();
+    if (!window.electronAPI && /\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(backendUrl)) {
+      return;
+    }
     if (window.jarvisCore?.isCapacitor && backendUrl.includes("localhost")) {
       return;
     }
