@@ -120,11 +120,49 @@ function runTabManagerTests() {
   assert.strictEqual(manager.settings.httpsOnlyMode, true);
   console.log("  PASSED");
 
+  // Test 7: Reopen closed tab (non-private only), zoom, & relative tab switching
+  console.log("Test 7: Reopen Closed Tab, Zoom, & Safe Browsing");
+  manager.closeTab(privTab.id); // Private tab must NOT be recorded in closedTabs
+  assert.strictEqual(
+    manager.closedTabs.some((t) => t.url === "https://private.example.com"),
+    false,
+  );
+  const reopened = manager.reopenClosedTab(); // Reopens tab1 ("https://example.com")
+  assert(reopened && reopened.url === "https://example.com");
+  assert.strictEqual(manager.reopenClosedTab(), null);
+  const z1 = manager.stepZoom(0.25);
+  assert.strictEqual(z1, 1.25);
+  assert.strictEqual(manager.resetZoom(), 1.0);
+  const switchedRel = manager.switchRelativeTab(1);
+  assert(switchedRel && switchedRel.id !== reopened.id);
+  console.log("  PASSED");
+
   console.log("=== All TabManager Unit Tests Passed Successfully ===");
+}
+
+async function runAsyncChecks() {
+  const mockWin = {
+    isDestroyed: () => false,
+    contentView: { addChildView: () => {}, removeChildView: () => {} },
+    webContents: { send: () => {} },
+  };
+  const manager = new TabManager(mockWin, { defaultUrl: "https://example.com" });
+  manager.createTab("https://example.com", true);
+  let blocked = false;
+  try {
+    await manager.navigateActive("https://testsafebrowsing.appspot.com/s/phishing.html");
+  } catch (err) {
+    blocked = /Safe Browsing/i.test(err.message);
+  }
+  assert.strictEqual(blocked, true, "Expected Safe Browsing host to be blocked");
 }
 
 try {
   runTabManagerTests();
+  runAsyncChecks().catch((err) => {
+    console.error("TabManager async test failed:", err);
+    process.exit(1);
+  });
 } catch (err) {
   console.error("TabManager test failed:", err);
   process.exit(1);

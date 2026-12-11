@@ -2,16 +2,18 @@
 //
 // main/tab-manager.js
 //
-// Tab Manager for Chrome-like Agentic Browser
+// Tab Manager for Chrome-based Browser
 //
 // Manages multiple WebContentsView instances, active tab selection,
-// private browsing partitions, tab lifecycles, and event forwarding.
+// private browsing partitions, favicons, zoom, find-in-page,
+// recently closed tabs, and native Chrome-style view lifecycles.
 //
 //==========================================================
 
 const { WebContentsView, session } = require("electron");
 
 const BLOCKED_SCHEMES = ["javascript:", "data:", "vbscript:"];
+const UNSAFE_HOSTS = new Set(["testsafebrowsing.appspot.com"]);
 
 function isSafeUrl(url) {
   const raw = String(url || "").trim();
@@ -27,10 +29,14 @@ class TabManager {
     this.options = {
       defaultUrl: "https://example.com",
       onSessionCreated: null,
+      onContextMenu: null,
+      onBeforeInput: null,
+      onFoundInPage: null,
       ...options,
     };
 
     this.tabs = new Map();
+    this.closedTabs = [];
     this.activeTabId = null;
     this.tabSequence = 0;
     this.bounds = { x: 0, y: 0, width: 1200, height: 800 };
@@ -39,6 +45,7 @@ class TabManager {
       javascriptEnabled: true,
       blockPopups: true,
       httpsOnlyMode: false,
+      safeBrowsingEnabled: true,
     };
   }
 
@@ -51,6 +58,9 @@ class TabManager {
     }
     if (typeof patch.httpsOnlyMode === "boolean") {
       this.settings.httpsOnlyMode = patch.httpsOnlyMode;
+    }
+    if (typeof patch.safeBrowsingEnabled === "boolean") {
+      this.settings.safeBrowsingEnabled = patch.safeBrowsingEnabled;
     }
   }
 
@@ -126,11 +136,13 @@ class TabManager {
       view,
       url: targetUrl,
       title: isPrivate ? "Private Tab" : "New Tab",
+      favicon: "",
       isLoading: true,
       isPrivate,
       partition: partition || null,
       canGoBack: false,
       canGoForward: false,
+      zoomFactor: 1.0,
       createdAt: Date.now(),
     };
 
@@ -184,10 +196,6 @@ class TabManager {
         if (currentTitle) record.title = currentTitle;
       } catch (err) {}
 
-      if (typeof contents.executeJavaScript === "function") {
-        contents.executeJavaScript(`window.__JARVIS_TAB_ID__ = "${id}";`).catch(() => {});
-      }
-
       this.notifyTabLoading(id, false);
       this.notifyTabsUpdated();
 
@@ -201,15 +209,19 @@ class TabManager {
       this.notifyTabsUpdated();
     });
 
+    contents.on("page-favicon-updated", (_, favicons) => {
+      if (Array.isArray(favicons) && favicons.length) {
+        record.favicon = favicons[0] || "";
+        this.notifyTabsUpdated();
+      }
+    });
+
     contents.on("did-navigate", (_, url) => {
       record.url = url;
       try {
         record.canGoBack = contents.canGoBack();
         record.canGoForward = contents.canGoForward();
       } catch (err) {}
-      if (typeof contents.executeJavaScript === "function") {
-        contents.executeJavaScript(`window.__JARVIS_TAB_ID__ = "${id}";`).catch(() => {});
-      }
       this.notifyTabsUpdated();
       if (id === this.activeTabId) {
         this.notifyUrlChanged(url, record.title, id, isPrivate);
@@ -222,9 +234,6 @@ class TabManager {
         record.canGoBack = contents.canGoBack();
         record.canGoForward = contents.canGoForward();
       } catch (err) {}
-      if (typeof contents.executeJavaScript === "function") {
-        contents.executeJavaScript(`window.__JARVIS_TAB_ID__ = "${id}";`).catch(() => {});
-      }
       this.notifyTabsUpdated();
       if (id === this.activeTabId) {
         this.notifyUrlChanged(url, record.title, id, isPrivate);
@@ -236,6 +245,24 @@ class TabManager {
       record.isLoading = false;
       this.notifyTabLoading(id, false);
       this.notifyTabsUpdated();
+    });
+
+    contents.on("found-in-page", (_, result) => {
+      if (typeof this.options.onFoundInPage === "function") {
+        this.options.onFoundInPage({ tabId: id, ...result });
+      }
+    });
+
+    contents.on("context-menu", (_, params) => {
+      if (typeof this.options.onContextMenu === "function") {
+        this.options.onContextMenu(record, params);
+      }
+    });
+
+    contents.on("before-input-event", (event, input) => {
+      if (typeof this.options.onBeforeInput === "function") {
+        this.options.onBeforeInput(event, input, record);
+      }
     });
   }
 
@@ -271,9 +298,6 @@ class TabManager {
     }
 
     this.notifyTabsUpdated();
-    if (typeof currentTab.view?.webContents?.executeJavaScript === "function") {
-      currentTab.view.webContents.executeJavaScript(`window.__JARVIS_TAB_ID__ = "${tabId}";`).catch(() => {});
-    }
     this.notifyUrlChanged(currentTab.url, currentTab.title, currentTab.id, currentTab.isPrivate);
 
     return this.serializeTab(currentTab);
@@ -284,6 +308,16 @@ class TabManager {
 
     const closingTab = this.tabs.get(tabId);
     const wasActive = this.activeTabId === tabId;
+
+    if (!closingTab.isPrivate && closingTab.url && closingTab.url !== "about:blank") {
+      this.closedTabs.push({
+        url: closingTab.url,
+        title: closingTab.title || closingTab.url,
+      });
+      if (this.closedTabs.length > 20) {
+        this.closedTabs.shift();
+      }
+    }
 
     try {
       if (this.win && !this.win.isDestroyed() && closingTab.view) {
@@ -356,12 +390,28 @@ class TabManager {
       id: record.id,
       url: record.url,
       title: record.title,
+      favicon: record.favicon || "",
       isLoading: record.isLoading,
       isPrivate: Boolean(record.isPrivate),
       canGoBack: record.canGoBack,
       canGoForward: record.canGoForward,
+      zoomFactor: record.zoomFactor || 1.0,
       isActive: record.id === this.activeTabId,
     };
+  }
+
+  reopenClosedTab() {
+    const entry = this.closedTabs.pop();
+    if (!entry?.url) return null;
+    return this.createTab(entry.url, { makeActive: true, isPrivate: false });
+  }
+
+  switchRelativeTab(delta = 1) {
+    const ids = Array.from(this.tabs.keys());
+    if (ids.length <= 1) return null;
+    const idx = ids.indexOf(this.activeTabId);
+    const nextIdx = ((idx >= 0 ? idx : 0) + delta + ids.length) % ids.length;
+    return this.switchTab(ids[nextIdx]);
   }
 
   async navigateActive(url) {
@@ -382,7 +432,86 @@ class TabManager {
     if (!isSafeUrl(target)) {
       throw new Error(`Blocked unsafe navigation URL: ${target}`);
     }
+    if (this.settings.safeBrowsingEnabled) {
+      try {
+        const parsed = new URL(target);
+        if (UNSAFE_HOSTS.has(parsed.hostname.toLowerCase())) {
+          throw new Error(`Blocked by Safe Browsing: ${parsed.hostname}`);
+        }
+      } catch (err) {
+        if (err.message.startsWith("Blocked by Safe Browsing")) throw err;
+      }
+    }
     await contents.loadURL(target);
+    return true;
+  }
+
+  findInPage(text, options = {}) {
+    const contents = this.getActiveWebContents();
+    if (!contents || typeof contents.findInPage !== "function") return null;
+    const query = String(text || "");
+    if (!query) {
+      this.stopFindInPage();
+      return null;
+    }
+    return contents.findInPage(query, {
+      forward: options.forward !== false,
+      findNext: Boolean(options.findNext),
+      matchCase: Boolean(options.matchCase),
+    });
+  }
+
+  stopFindInPage() {
+    const contents = this.getActiveWebContents();
+    if (contents && typeof contents.stopFindInPage === "function") {
+      contents.stopFindInPage("clearSelection");
+      return true;
+    }
+    return false;
+  }
+
+  setZoom(factor) {
+    const record = this.getActiveTabRecord();
+    const contents = this.getActiveWebContents();
+    const clamped = Math.max(0.5, Math.min(2.5, Math.round(Number(factor) * 100) / 100));
+    if (record) record.zoomFactor = clamped;
+    if (contents && typeof contents.setZoomFactor === "function") {
+      contents.setZoomFactor(clamped);
+    }
+    this.notifyTabsUpdated();
+    return clamped;
+  }
+
+  stepZoom(delta = 0.1) {
+    const record = this.getActiveTabRecord();
+    const current = record?.zoomFactor || 1.0;
+    return this.setZoom(current + Number(delta || 0));
+  }
+
+  resetZoom() {
+    return this.setZoom(1.0);
+  }
+
+  getZoom() {
+    const record = this.getActiveTabRecord();
+    return record?.zoomFactor || 1.0;
+  }
+
+  toggleDevToolsActive() {
+    const contents = this.getActiveWebContents();
+    if (!contents || typeof contents.toggleDevTools !== "function") return false;
+    if (contents.isDevToolsOpened?.()) {
+      contents.closeDevTools();
+    } else {
+      contents.openDevTools({ mode: "detach" });
+    }
+    return true;
+  }
+
+  printActive() {
+    const contents = this.getActiveWebContents();
+    if (!contents || typeof contents.print !== "function") return false;
+    contents.print({ silent: false, printBackground: true });
     return true;
   }
 

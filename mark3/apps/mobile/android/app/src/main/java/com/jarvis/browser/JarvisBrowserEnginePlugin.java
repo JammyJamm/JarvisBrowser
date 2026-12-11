@@ -10,9 +10,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -38,6 +40,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -677,5 +680,56 @@ public class JarvisBrowserEnginePlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("success", opened);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void captureSnapshot(PluginCall call) {
+        int maxWidth = Math.max(320, call.getInt("maxWidth", 1200));
+        int quality = Math.max(30, Math.min(95, call.getInt("quality", 80)));
+
+        getActivity().runOnUiThread(() -> {
+            TabRecord rec = activeTabId != null ? tabs.get(activeTabId) : null;
+            if (rec == null) {
+                call.reject("No active tab available for capture.");
+                return;
+            }
+            int rawW = rec.webView.getWidth();
+            int rawH = rec.webView.getHeight();
+            if (rawW <= 0 || rawH <= 0) {
+                call.reject("WebView has no visible bounds to capture.");
+                return;
+            }
+
+            Bitmap bitmap = null;
+            try {
+                float scale = rawW > maxWidth ? ((float) maxWidth / (float) rawW) : 1.0f;
+                int targetW = Math.max(1, Math.round(rawW * scale));
+                int targetH = Math.max(1, Math.round(rawH * scale));
+                bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(bitmap);
+                canvas.scale(scale, scale);
+                rec.webView.draw(canvas);
+
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos);
+                byte[] bytes = baos.toByteArray();
+                String base64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+
+                JSObject res = new JSObject();
+                res.put("success", true);
+                res.put("width", targetW);
+                res.put("height", targetH);
+                res.put("mimeType", "image/jpeg");
+                res.put("fileSize", bytes.length);
+                res.put("dataUrl", "data:image/jpeg;base64," + base64);
+                call.resolve(res);
+            } catch (Throwable err) {
+                call.reject("Snapshot capture failed: " + err.getMessage());
+            } finally {
+                if (bitmap != null && !bitmap.isRecycled()) {
+                    bitmap.recycle();
+                }
+            }
+        });
     }
 }

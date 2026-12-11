@@ -2,18 +2,18 @@
 //
 // main/main.js
 //
-// Electron Main Process for Chrome-like Agentic Browser
+// Electron Main Process for Jarvis Chrome-Based Browser
 //
 // Features:
 // ✔ Multi-tab architecture with WebContentsView
-// ✔ Independent browser navigation and tab lifecycle
-// ✔ Chrome DevTools Protocol enabled for Playwright
-// ✔ Page-only sandboxed interaction APIs
+// ✔ Independent browser navigation, favicons, zoom, & find-in-page
+// ✔ Native right-click context menu & Chrome keyboard shortcuts
+// ✔ Private browsing partitions, downloads, permissions, & safeStorage
 // ✔ Window controls & bounds synchronization
 //
 //==========================================================
 
-const { app, BrowserWindow, ipcMain, Menu, net, powerMonitor, safeStorage, shell, session } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell, session } = require("electron");
 const path = require("path");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
@@ -21,10 +21,15 @@ const https = require("node:https");
 const { isIP } = require("node:net");
 const TabManager = require("./tab-manager.js");
 const { detectCurrentNetwork } = require("./network-monitor.js");
+const { PageIntelligenceService } = require("./capture/intelligence-service.js");
 
 let win;
 let tabManager;
+let pageIntelService;
 let officeTimerServicePromise = null;
+let pageAgentModulePromise = null;
+let browserAgentModulePromise = null;
+let aiEngineModulePromise = null;
 let networkWatchTimer = null;
 let lastNetworkSignature = "";
 let lastReverseGeocodeRequestAt = 0;
@@ -118,6 +123,36 @@ function getOfficeTimerService() {
     officeTimerServicePromise = import(serviceUrl);
   }
   return officeTimerServicePromise;
+}
+
+function getPageAgentModule() {
+  if (!pageAgentModulePromise) {
+    const moduleUrl = require("url").pathToFileURL(
+      path.join(__dirname, "..", "backend", "page-agent.js"),
+    ).href;
+    pageAgentModulePromise = import(moduleUrl);
+  }
+  return pageAgentModulePromise;
+}
+
+function getBrowserAgentModule() {
+  if (!browserAgentModulePromise) {
+    const moduleUrl = require("url").pathToFileURL(
+      path.join(__dirname, "..", "backend", "browser-agent.js"),
+    ).href;
+    browserAgentModulePromise = import(moduleUrl);
+  }
+  return browserAgentModulePromise;
+}
+
+function getAiEngineModule() {
+  if (!aiEngineModulePromise) {
+    const moduleUrl = require("url").pathToFileURL(
+      path.join(__dirname, "..", "backend", "aiEngine.js"),
+    ).href;
+    aiEngineModulePromise = import(moduleUrl);
+  }
+  return aiEngineModulePromise;
 }
 
 function getGoogleMapsDestination(expandedUrl) {
@@ -280,8 +315,173 @@ async function resolveGoogleMapsShortLinkWithPublicDns(shortLink) {
   throw new Error("Google Maps link redirected too many times.");
 }
 
-// Enable Chrome DevTools Protocol
-app.commandLine.appendSwitch("remote-debugging-port", "9222");
+//==========================================================
+// CHROME PROCESS SHORTCUTS & CONTEXT MENU
+//==========================================================
+
+function buildTabContextMenu(record, params) {
+  const contents = record?.view?.webContents;
+  if (!contents || contents.isDestroyed()) return;
+
+  const template = [
+    { label: "Back", enabled: contents.canGoBack(), click: () => contents.goBack() },
+    { label: "Forward", enabled: contents.canGoForward(), click: () => contents.goForward() },
+    { label: "Reload", click: () => contents.reload() },
+    { type: "separator" },
+  ];
+
+  if (params.linkURL) {
+    template.push(
+      {
+        label: "Open link in new tab",
+        click: () => tabManager?.createTab(params.linkURL, { makeActive: true, isPrivate: record.isPrivate }),
+      },
+      {
+        label: "Open link in private tab",
+        click: () => tabManager?.createTab(params.linkURL, { makeActive: true, isPrivate: true }),
+      },
+      {
+        label: "Copy link address",
+        click: () => clipboard.writeText(params.linkURL),
+      },
+      { type: "separator" },
+    );
+  }
+
+  if (params.hasImageContents && params.srcURL) {
+    template.push(
+      {
+        label: "Save image as...",
+        click: () => contents.downloadURL(params.srcURL),
+      },
+      {
+        label: "Copy image address",
+        click: () => clipboard.writeText(params.srcURL),
+      },
+      { type: "separator" },
+    );
+  }
+
+  if (params.isEditable) {
+    template.push(
+      { role: "cut" },
+      { role: "copy" },
+      { role: "paste" },
+      { role: "selectAll" },
+      { type: "separator" },
+    );
+  } else if (params.selectionText) {
+    template.push(
+      { role: "copy" },
+      { type: "separator" },
+    );
+  }
+
+  template.push(
+    { label: "Print...", accelerator: "CmdOrCtrl+P", click: () => tabManager?.printActive() },
+    { label: "Inspect Element", click: () => contents.inspectElement(params.x, params.y) },
+  );
+
+  Menu.buildFromTemplate(template).popup({ window: win });
+}
+
+function handleChromeShortcut(event, input) {
+  if (!input || input.type !== "keyDown" || !tabManager) return;
+  const mod = input.control || input.meta;
+  const key = String(input.key || "").toLowerCase();
+
+  if (mod && !input.alt && key === "t") {
+    event.preventDefault();
+    if (input.shift) {
+      tabManager.reopenClosedTab();
+    } else {
+      tabManager.createTab("https://example.com", { makeActive: true, isPrivate: false });
+    }
+    updateBounds().catch(() => {});
+    return;
+  }
+
+  if (mod && !input.alt && key === "w") {
+    event.preventDefault();
+    const active = tabManager.getActiveTab();
+    if (active?.id) {
+      pageIntelService?.cleanupPrivateTab(active.id).catch(() => {});
+      tabManager.closeTab(active.id);
+      updateBounds().catch(() => {});
+    }
+    return;
+  }
+
+  if (mod && input.key === "Tab") {
+    event.preventDefault();
+    tabManager.switchRelativeTab(input.shift ? -1 : 1);
+    updateBounds().catch(() => {});
+    return;
+  }
+
+  if ((mod && !input.alt && key === "l") || input.key === "F6") {
+    event.preventDefault();
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("browser-shortcut", { action: "focus-url" });
+    }
+    return;
+  }
+
+  if ((mod && !input.alt && key === "r") || input.key === "F5") {
+    event.preventDefault();
+    tabManager.reloadActive();
+    return;
+  }
+
+  if (mod && !input.alt && key === "f") {
+    event.preventDefault();
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("browser-shortcut", { action: "find-in-page" });
+    }
+    return;
+  }
+
+  if (mod && !input.alt && (key === "=" || key === "+")) {
+    event.preventDefault();
+    tabManager.stepZoom(0.1);
+    return;
+  }
+
+  if (mod && !input.alt && key === "-") {
+    event.preventDefault();
+    tabManager.stepZoom(-0.1);
+    return;
+  }
+
+  if (mod && !input.alt && key === "0") {
+    event.preventDefault();
+    tabManager.resetZoom();
+    return;
+  }
+
+  if (mod && !input.alt && key === "p") {
+    event.preventDefault();
+    tabManager.printActive();
+    return;
+  }
+
+  if (input.key === "F12" || (mod && input.shift && key === "i")) {
+    event.preventDefault();
+    tabManager.toggleDevToolsActive();
+    return;
+  }
+
+  if (input.alt && input.key === "ArrowLeft") {
+    event.preventDefault();
+    tabManager.backActive();
+    return;
+  }
+
+  if (input.alt && input.key === "ArrowRight") {
+    event.preventDefault();
+    tabManager.forwardActive();
+  }
+}
 
 /* ---------------------------------------------------- */
 /* Resize Browser Views                                 */
@@ -431,6 +631,17 @@ async function createWindow() {
   tabManager = new TabManager(win, {
     defaultUrl: "https://example.com",
     onSessionCreated: (privSession, meta) => attachSessionHooks(privSession, meta),
+    onContextMenu: (record, params) => buildTabContextMenu(record, params),
+    onBeforeInput: (event, input) => handleChromeShortcut(event, input),
+    onFoundInPage: (result) => {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send("find-in-page-result", result);
+      }
+    },
+  });
+
+  win.webContents.on("before-input-event", (event, input) => {
+    handleChromeShortcut(event, input);
   });
 
   // Create initial tab
@@ -464,6 +675,7 @@ ipcMain.handle("tab-create", async (_, url, options = true) => {
 
 ipcMain.handle("tab-close", async (_, tabId) => {
   if (!tabManager) return false;
+  await pageIntelService?.cleanupPrivateTab(tabId);
   const success = tabManager.closeTab(tabId);
   await updateBounds();
   return success;
@@ -809,224 +1021,74 @@ ipcMain.handle("browser-execute", async (event, script) => {
   return await contents.executeJavaScript(script);
 });
 
-ipcMain.handle("browser-svg", async (_, options = {}) => {
-  const contents = tabManager?.getActiveWebContents();
-  if (!contents) return [];
-  try {
-    const script = `
-      (() => {
-        function extractSVGsFromDoc(doc, frameInfo = {}) {
-          if (!doc) return [];
-          const svgs = Array.from(doc.querySelectorAll("svg"));
-          return svgs.map((el, i) => {
-            const rect = el.getBoundingClientRect();
-            const paths = Array.from(el.querySelectorAll("path")).map(p => ({
-              d: p.getAttribute("d") || "",
-              fill: p.getAttribute("fill") || undefined,
-              stroke: p.getAttribute("stroke") || undefined,
-              id: p.id || undefined,
-              className: p.getAttribute("class") || undefined,
-            }));
-            const texts = Array.from(el.querySelectorAll("text, tspan")).map(t => (t.textContent || "").trim()).filter(Boolean);
-            return {
-              index: i,
-              id: el.id || undefined,
-              className: el.getAttribute("class") || undefined,
-              viewBox: el.getAttribute("viewBox") || undefined,
-              width: el.getAttribute("width") || Math.round(rect.width) || undefined,
-              height: el.getAttribute("height") || Math.round(rect.height) || undefined,
-              boundingBox: {
-                x: Math.round(rect.x),
-                y: Math.round(rect.y),
-                width: Math.round(rect.width),
-                height: Math.round(rect.height),
-              },
-              text: texts.join(" ") || (el.textContent || "").trim() || undefined,
-              pathCount: paths.length,
-              paths,
-              outerHTML: el.outerHTML,
-              ...frameInfo
-            };
-          });
-        }
-
-        const allResults = [];
-        allResults.push(...extractSVGsFromDoc(document, { isIframe: false, frameUrl: window.location.href }));
-
-        const iframes = Array.from(document.querySelectorAll("iframe"));
-        iframes.forEach((iframe, idx) => {
-          try {
-            const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-            if (iframeDoc) {
-              const iframeSVGs = extractSVGsFromDoc(iframeDoc, {
-                isIframe: true,
-                iframeIndex: idx,
-                frameUrl: iframe.src || iframe.contentWindow?.location?.href || "",
-                frameName: iframe.name || iframe.id || "",
-              });
-              allResults.push(...iframeSVGs);
-            }
-          } catch (e) {}
-        });
-
-        return allResults;
-      })();
-    `;
-    return await contents.executeJavaScript(script);
-  } catch (err) {
-    console.error("browser-svg error:", err);
-    return [];
-  }
+ipcMain.handle("tab-reopen-closed", async () => {
+  if (!tabManager) return null;
+  const tab = tabManager.reopenClosedTab();
+  await updateBounds();
+  return tab;
 });
 
-ipcMain.handle("browser-container-data", async (_, selectorOrClass) => {
-  const contents = tabManager?.getActiveWebContents();
-  if (!contents) return [];
-  try {
-    const script = `
-      (() => {
-        const query = ${JSON.stringify(String(selectorOrClass || "").trim())};
-        if (!query) return [];
-
-        function extractSVGNode(sEl, sIdx) {
-          const sRect = sEl.getBoundingClientRect();
-          const paths = Array.from(sEl.querySelectorAll("path")).map((p, pIdx) => ({
-            index: pIdx,
-            d: p.getAttribute("d") || "",
-            fill: p.getAttribute("fill") || p.style?.fill || undefined,
-            stroke: p.getAttribute("stroke") || p.style?.stroke || undefined,
-            id: p.id || undefined,
-            className: p.getAttribute("class") || undefined,
-          }));
-
-          const texts = Array.from(sEl.querySelectorAll("text, tspan, title, desc")).map((t) => ({
-            tagName: t.tagName.toLowerCase(),
-            text: (t.textContent || "").trim(),
-          })).filter((t) => t.text);
-
-          return {
-            index: sIdx,
-            id: sEl.id || undefined,
-            className: sEl.getAttribute("class") || undefined,
-            width: Math.round(sRect.width) || undefined,
-            height: Math.round(sRect.height) || undefined,
-            text: texts.map((t) => t.text).join(" ") || (sEl.textContent || "").trim() || undefined,
-            pathCount: paths.length,
-            paths,
-          };
-        }
-
-        function extractContainerFromDoc(doc, frameInfo = {}) {
-          if (!doc) return [];
-          const found = [];
-          try {
-            const direct = doc.querySelectorAll(query);
-            if (direct.length) found.push(...direct);
-          } catch {}
-
-          const cleanQuery = query.replace(/^[.#]/, "");
-          if (cleanQuery) {
-            try {
-              const byClass = doc.querySelectorAll(\`.\${cleanQuery}, [class~="\${cleanQuery}"], [class*="\${cleanQuery}"]\`);
-              for (const el of byClass) {
-                if (!found.includes(el)) found.push(el);
-              }
-            } catch {}
-          }
-
-          return found.map((el, i) => {
-            const rect = el.getBoundingClientRect();
-            const svgs = Array.from(el.querySelectorAll("svg")).map(extractSVGNode);
-            const buttons = Array.from(el.querySelectorAll("button, [role='button']")).map((b) => ({
-              text: (b.innerText || b.textContent || "").trim(),
-              id: b.id || undefined,
-              className: b.getAttribute("class") || undefined,
-            }));
-
-            return {
-              index: i,
-              tagName: el.tagName.toLowerCase(),
-              id: el.id || undefined,
-              className: el.getAttribute("class") || undefined,
-              text: (el.innerText || el.textContent || "").trim(),
-              svgCount: svgs.length,
-              svgs,
-              buttons: buttons.length ? buttons : undefined,
-              boundingBox: {
-                x: Math.round(rect.x),
-                y: Math.round(rect.y),
-                width: Math.round(rect.width),
-                height: Math.round(rect.height),
-              },
-              ...frameInfo
-            };
-          });
-        }
-
-        const allResults = [];
-        allResults.push(...extractContainerFromDoc(document, { isIframe: false, frameUrl: window.location.href }));
-
-        const iframes = Array.from(document.querySelectorAll("iframe"));
-        iframes.forEach((iframe, idx) => {
-          try {
-            const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-            if (iframeDoc) {
-              const iframeContainers = extractContainerFromDoc(iframeDoc, {
-                isIframe: true,
-                iframeIndex: idx,
-                frameUrl: iframe.src || iframe.contentWindow?.location?.href || "",
-                frameName: iframe.name || iframe.id || "",
-              });
-              allResults.push(...iframeContainers);
-            }
-          } catch (e) {}
-        });
-
-        return allResults;
-      })();
-    `;
-    return await contents.executeJavaScript(script);
-  } catch (err) {
-    console.error("browser-container-data error:", err);
-    return [];
-  }
+ipcMain.handle("browser-find", async (_, text, options = {}) => {
+  if (!tabManager) return null;
+  return tabManager.findInPage(text, options);
 });
 
-ipcMain.handle("browser-dismiss-popup", async () => {
+ipcMain.handle("browser-find-stop", async () => {
+  if (!tabManager) return false;
+  return tabManager.stopFindInPage();
+});
+
+ipcMain.handle("browser-zoom-step", async (_, delta = 0.1) => {
+  if (!tabManager) return 1.0;
+  return tabManager.stepZoom(delta);
+});
+
+ipcMain.handle("browser-zoom-reset", async () => {
+  if (!tabManager) return 1.0;
+  return tabManager.resetZoom();
+});
+
+ipcMain.handle("browser-zoom-get", async () => {
+  if (!tabManager) return 1.0;
+  return tabManager.getZoom();
+});
+
+ipcMain.handle("browser-print", async () => {
+  if (!tabManager) return false;
+  return tabManager.printActive();
+});
+
+ipcMain.handle("browser-save-pdf", async (event) => {
+  assertDashboardIpcCaller(event);
   const contents = tabManager?.getActiveWebContents();
-  if (!contents) return { dismissed: false, count: 0 };
-  try {
-    const script = `
-      (() => {
-        let count = 0;
-        function scanDoc(doc) {
-          if (!doc) return 0;
-          let c = 0;
-          const buttons = Array.from(
-            doc.querySelectorAll('button, [role="button"], .btn, input[type="button"]')
-          );
-          for (const btn of buttons) {
-            try {
-              const style = window.getComputedStyle(btn);
-              if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
-              const rawText = (btn.innerText || btn.textContent || btn.value || "").trim().toLowerCase();
-              if (/^(?:ok|okay|continue|resume|got it|close|dismiss|i'm here)$/i.test(rawText)) {
-                btn.click();
-                c++;
-                if (c >= 2) break;
-              }
-            } catch (e) {}
-          }
-          return c;
-        }
-        return scanDoc(document);
-      })();
-    `;
-    const count = await contents.executeJavaScript(script);
-    return { dismissed: count > 0, count };
-  } catch (err) {
-    return { dismissed: false, count: 0, error: err.message };
-  }
+  if (!contents) return { saved: false };
+  const activeTab = tabManager?.getActiveTab() || {};
+  const safeName =
+    String(activeTab.title || "page")
+      .replace(/[^a-z0-9-_]+/gi, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 50) || "page";
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: "Save Page as PDF",
+    defaultPath: `${safeName}.pdf`,
+    filters: [{ name: "PDF Document", extensions: ["pdf"] }],
+  });
+  if (canceled || !filePath) return { saved: false };
+  const pdfBuf = await contents.printToPDF({ printBackground: true });
+  await fs.writeFile(filePath, pdfBuf);
+  return { saved: true, filename: path.basename(filePath) };
+});
+
+ipcMain.handle("browser-devtools", async () => {
+  if (!tabManager) return false;
+  return tabManager.toggleDevToolsActive();
+});
+
+ipcMain.handle("browser-clear-data", async (event) => {
+  assertDashboardIpcCaller(event);
+  await session.defaultSession.clearStorageData();
+  await session.defaultSession.clearCache();
+  return { cleared: true };
 });
 
 /* ---------------------------------------------------- */
@@ -1107,6 +1169,141 @@ ipcMain.handle("office-timer:save-day", async (_, dateStr, payload) => {
   return await svc.saveOfficeAttendance(dateStr, payload);
 });
 
+function assertDashboardIpcCaller(event) {
+  if (
+    !win ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== event.sender.mainFrame
+  ) {
+    throw new Error("Capture and OCR APIs are only permitted from the browser shell.");
+  }
+}
+
+function getPageIntelService() {
+  if (!pageIntelService) {
+    pageIntelService = new PageIntelligenceService({
+      app,
+      dialog,
+      onProgress: (payload) => {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send("capture-progress", payload);
+        }
+      },
+    });
+  }
+  return pageIntelService;
+}
+
+ipcMain.handle("agent:inspect-page", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  try {
+    const [pageAgent, aiEngine] = await Promise.all([getPageAgentModule(), getAiEngineModule()]);
+    const request = options && typeof options === "object" && !Array.isArray(options)
+      ? options
+      : {};
+    return await pageAgent.inspectAllowedPage({
+      url: request.url,
+      question: request.question,
+      analyzePageContent: aiEngine.analyzePageContent,
+    });
+  } catch (error) {
+    const expectedError = error?.name === "PageAgentError";
+    if (!expectedError) {
+      console.error("[Page Agent] IPC request failed:", error);
+    }
+    return {
+      success: false,
+      code: expectedError
+        ? error.code
+        : error?.code === "ERR_MODULE_NOT_FOUND"
+          ? "PLAYWRIGHT_UNAVAILABLE"
+          : "AGENT_UNAVAILABLE",
+      error: expectedError
+        ? error.message
+        : error?.code === "ERR_MODULE_NOT_FOUND"
+          ? "Playwright is not installed. Install project dependencies and run `npx playwright install chromium`."
+          : "The page agent could not start. Check the application logs for details.",
+    };
+  }
+});
+
+ipcMain.handle("agent:get-current-page", async (event) => {
+  assertDashboardIpcCaller(event);
+  const contents = tabManager?.getActiveWebContents();
+  if (!contents) throw new Error("There is no active browser page to inspect.");
+  const browserAgent = await getBrowserAgentModule();
+  return await browserAgent.getBrowserPageSnapshot(contents);
+});
+
+ipcMain.handle("agent:execute-action", async (event, request = {}) => {
+  assertDashboardIpcCaller(event);
+  const contents = tabManager?.getActiveWebContents();
+  if (!contents) throw new Error("There is no active browser page for this action.");
+  const browserAgent = await getBrowserAgentModule();
+  const options = request && typeof request === "object" && !Array.isArray(request)
+    ? request
+    : {};
+  return await browserAgent.executeApprovedBrowserAction({
+    webContents: contents,
+    expectedUrl: options.expectedUrl,
+    action: options.action,
+    target: options.target,
+    navigate: (url) => tabManager.navigateActive(url),
+  });
+});
+
+ipcMain.handle("capture:full-page", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  const contents = tabManager?.getActiveWebContents();
+  const activeTab = tabManager?.getActiveTab() || {};
+  return await getPageIntelService().captureFullPage(contents, activeTab, options || {});
+});
+
+ipcMain.handle("capture:extract-page", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  const contents = tabManager?.getActiveWebContents();
+  const activeTab = tabManager?.getActiveTab() || {};
+  return await getPageIntelService().extractPage(contents, activeTab, options || {});
+});
+
+ipcMain.handle("capture:run-ocr", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  const contents = tabManager?.getActiveWebContents();
+  const activeTab = tabManager?.getActiveTab() || {};
+  return await getPageIntelService().runOcr(contents, activeTab, options || {});
+});
+
+ipcMain.handle("capture:cancel", async (event, jobId = null) => {
+  assertDashboardIpcCaller(event);
+  return getPageIntelService().cancelJob(jobId);
+});
+
+ipcMain.handle("capture:get-state", async (event) => {
+  assertDashboardIpcCaller(event);
+  return getPageIntelService().getSafeRendererState();
+});
+
+ipcMain.handle("capture:clear", async (event) => {
+  assertDashboardIpcCaller(event);
+  return await getPageIntelService().clearCapture();
+});
+
+ipcMain.handle("capture:save-screenshot", async (event) => {
+  assertDashboardIpcCaller(event);
+  return await getPageIntelService().saveScreenshot(win);
+});
+
+ipcMain.handle("capture:export-text", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  return await getPageIntelService().exportText(win, options || {});
+});
+
+ipcMain.handle("capture:export-csv", async (event, options = {}) => {
+  assertDashboardIpcCaller(event);
+  return await getPageIntelService().exportCsv(win, options || {});
+});
+
 /* ---------------------------------------------------- */
 /* App Lifecycle                                        */
 /* ---------------------------------------------------- */
@@ -1135,4 +1332,8 @@ app.on("window-all-closed", () => {
     networkWatchTimer = null;
   }
   app.quit();
+});
+
+app.on("will-quit", () => {
+  pageIntelService?.dispose().catch(() => {});
 });

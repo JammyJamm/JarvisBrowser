@@ -40,11 +40,23 @@ contextBridge.exposeInMainWorld("browserAPI", {
   // Tab Management
   createTab: (url, options) => ipcRenderer.invoke("tab-create", url, options),
   closeTab: (tabId) => ipcRenderer.invoke("tab-close", tabId),
+  reopenClosedTab: () => ipcRenderer.invoke("tab-reopen-closed"),
   switchTab: (tabId) => ipcRenderer.invoke("tab-switch", tabId),
   getTabs: () => ipcRenderer.invoke("tab-list"),
   getActiveTab: () => ipcRenderer.invoke("tab-active"),
   setViewVisible: (visible) => ipcRenderer.invoke("tab-set-visible", visible),
   applySettings: (settings) => ipcRenderer.invoke("browser-apply-settings", settings),
+
+  // Chrome Browser Features
+  findInPage: (text, options) => ipcRenderer.invoke("browser-find", text, options),
+  stopFindInPage: () => ipcRenderer.invoke("browser-find-stop"),
+  stepZoom: (delta) => ipcRenderer.invoke("browser-zoom-step", delta),
+  resetZoom: () => ipcRenderer.invoke("browser-zoom-reset"),
+  getZoom: () => ipcRenderer.invoke("browser-zoom-get"),
+  printPage: () => ipcRenderer.invoke("browser-print"),
+  saveAsPdf: () => ipcRenderer.invoke("browser-save-pdf"),
+  toggleDevTools: () => ipcRenderer.invoke("browser-devtools"),
+  clearBrowsingData: () => ipcRenderer.invoke("browser-clear-data"),
 
   // Downloads & Permissions
   cancelDownload: (id) => ipcRenderer.invoke("download-cancel", id),
@@ -52,14 +64,10 @@ contextBridge.exposeInMainWorld("browserAPI", {
   respondPermission: (requestId, granted) =>
     ipcRenderer.invoke("permission-respond", requestId, granted),
 
-  // Inspection & Scrapers
-  getSVG: (options) => ipcRenderer.invoke("browser-svg", options),
-  getContainerData: (selectorOrClass) =>
-    ipcRenderer.invoke("browser-container-data", selectorOrClass),
+  // Page Inspection (read-only DOM extraction)
   getHTML: () => ipcRenderer.invoke("browser-html"),
   getURL: () => ipcRenderer.invoke("browser-url"),
   executeScript: (script) => ipcRenderer.invoke("browser-execute", script),
-  dismissPopup: () => ipcRenderer.invoke("browser-dismiss-popup"),
 
   // Real-time Event Listeners
   onURLChanged: (callback) => {
@@ -82,6 +90,8 @@ contextBridge.exposeInMainWorld("browserAPI", {
   onTabLoadingState: createEventSubscriber("tab-loading-state"),
   onDownloadUpdated: createEventSubscriber("download-updated"),
   onPermissionRequested: createEventSubscriber("permission-requested"),
+  onFindResult: createEventSubscriber("find-in-page-result"),
+  onBrowserShortcut: createEventSubscriber("browser-shortcut"),
 });
 
 contextBridge.exposeInMainWorld("officeTimerAPI", {
@@ -95,4 +105,23 @@ contextBridge.exposeInMainWorld("officeTimerAPI", {
     ipcRenderer.invoke("office-timer:save-day", dateStr, payload),
   onNetworkChanged: createEventSubscriber("office-network-changed"),
   onPowerEvent: createEventSubscriber("office-power-event"),
+});
+
+contextBridge.exposeInMainWorld("captureAPI", {
+  captureFullPage: (options) => ipcRenderer.invoke("capture:full-page", options),
+  extractPage: (options) => ipcRenderer.invoke("capture:extract-page", options),
+  runOcr: (options) => ipcRenderer.invoke("capture:run-ocr", options),
+  cancelJob: (jobId) => ipcRenderer.invoke("capture:cancel", jobId),
+  getState: () => ipcRenderer.invoke("capture:get-state"),
+  clearCapture: () => ipcRenderer.invoke("capture:clear"),
+  saveScreenshot: () => ipcRenderer.invoke("capture:save-screenshot"),
+  exportText: (options) => ipcRenderer.invoke("capture:export-text", options),
+  exportCsv: (options) => ipcRenderer.invoke("capture:export-csv", options),
+  onProgress: createEventSubscriber("capture-progress"),
+});
+
+contextBridge.exposeInMainWorld("pageAgentAPI", {
+  inspectPage: (options) => ipcRenderer.invoke("agent:inspect-page", options),
+  getCurrentPage: () => ipcRenderer.invoke("agent:get-current-page"),
+  executeAction: (request) => ipcRenderer.invoke("agent:execute-action", request),
 });

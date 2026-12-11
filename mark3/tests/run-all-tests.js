@@ -15,14 +15,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const testFiles = [
   "test-shared-packages.js",
   "test-shared-ui-smoke.js",
+  "test-ai-engine.js",
+  "test-browser-agent.js",
+  "test-page-agent.js",
+  "test-capture-ocr.js",
   "test-tab-manager.js",
-  "test-command-router.js",
-  "test-planner.js",
-  "test-executor.js",
-  "test-system-agent.js",
-  "test-browser-integration.js",
-  "test-agentic-workflow.js",
-  "test-interactive-agent.js",
 ];
 
 async function runTest(file) {

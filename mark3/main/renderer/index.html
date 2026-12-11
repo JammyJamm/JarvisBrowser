@@ -21,6 +21,7 @@
         <nav class="primary-nav" aria-label="Main navigation">
           <button class="nav-link active" type="button" data-page="dashboard" aria-current="page" aria-label="Overview" title="Overview"><span class="nav-icon feather-icon" data-feather="home" aria-hidden="true"></span><span>Overview</span></button>
           <button class="nav-link" type="button" data-page="browser" aria-label="Browser" title="Browser"><span class="nav-icon feather-icon" data-feather="globe" aria-hidden="true"></span><span>Browser</span></button>
+          <button class="nav-link" type="button" data-page="agent" aria-label="Page agent" title="Page agent"><span class="nav-icon feather-icon" data-feather="search" aria-hidden="true"></span><span>Page agent</span></button>
           <button class="nav-link" type="button" data-page="finance" aria-label="Finance" title="Finance"><span class="nav-icon feather-icon" data-feather="dollar-sign" aria-hidden="true"></span><span>Finance</span></button>
           <button class="nav-link" type="button" data-page="health" aria-label="Health" title="Health"><span class="nav-icon feather-icon" data-feather="heart" aria-hidden="true"></span><span>Health</span></button>
           <button class="nav-link" type="button" data-page="calendar" aria-label="Calendar" title="Calendar"><span class="nav-icon feather-icon" data-feather="calendar" aria-hidden="true"></span><span>Calendar</span></button>
@@ -175,8 +176,12 @@
               <button id="backButton" class="toolbar-button" type="button" title="Back" aria-label="Back" onclick="goBack()"><span class="icon feather-icon" data-feather="chevron-left" aria-hidden="true"></span></button>
               <button id="forwardButton" class="toolbar-button" type="button" title="Forward" aria-label="Forward" onclick="goForward()"><span class="icon feather-icon" data-feather="chevron-right" aria-hidden="true"></span></button>
               <button id="reloadButton" class="toolbar-button" type="button" title="Reload" aria-label="Reload" onclick="reloadPage()"><span class="icon feather-icon" data-feather="refresh-cw" aria-hidden="true"></span></button>
-              <div class="urlBlock"><img src="./icon/logo.svg" alt="" /><input id="url" type="text" value="https://example.com" autocomplete="off" spellcheck="false" aria-label="Address and search" /></div>
+              <div class="urlBlock"><span id="urlSecurityBadge" class="url-security-badge" title="Connection security"><span class="feather-icon" data-feather="lock" aria-hidden="true"></span></span><input id="url" type="text" value="https://example.com" autocomplete="off" spellcheck="false" aria-label="Address and search" /></div>
               <button id="navigateButton" class="toolbar-button navigate-button" type="button" title="Go" aria-label="Go" onclick="navigate()"><span class="icon feather-icon" data-feather="send" aria-hidden="true"></span></button>
+              <button id="browserZoomButton" class="toolbar-button browser-zoom-button" type="button" title="Reset page zoom (100%)" aria-label="Page zoom" hidden>100%</button>
+              <button id="browserFindButton" class="toolbar-button browser-tool-button" type="button" data-browser-tool="find" aria-label="Find in page (Ctrl+F)" title="Find in page (Ctrl+F)">
+                <span class="icon feather-icon" data-feather="search" aria-hidden="true"></span>
+              </button>
               <button id="browserAssistantButton" class="toolbar-button browser-assistant-button" type="button" aria-label="Ask Jarvis" title="Ask Jarvis" aria-expanded="false">
                 <span class="icon feather-icon" data-feather="message-circle" aria-hidden="true"></span>
               </button>
@@ -192,15 +197,138 @@
               <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="private" aria-label="New private tab" title="New private tab">
                 <span class="icon feather-icon" data-feather="eye-off" aria-hidden="true"></span>
               </button>
+              <button id="browserCaptureButton" class="toolbar-button browser-tool-button" type="button" data-browser-tool="capture" aria-label="Full-page capture & OCR" title="Full-page capture & OCR" aria-expanded="false">
+                <span class="icon feather-icon" data-feather="camera" aria-hidden="true"></span>
+              </button>
               <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="settings" aria-label="Browser settings" title="Browser settings">
                 <span class="icon feather-icon" data-feather="sliders" aria-hidden="true"></span>
               </button>
               <button id="newTabButton" class="toolbar-button new-tab-button" type="button" aria-label="New tab" title="New tab"><span class="feather-icon" data-feather="plus" aria-hidden="true"></span></button>
             </div>
             <div id="tabs" class="browser-tabs" role="tablist" aria-label="Browser tabs"></div>
+            <div id="browserFindBar" class="browser-find-bar" role="search" aria-label="Find in page" hidden>
+              <input id="browserFindInput" type="text" placeholder="Find in page..." autocomplete="off" spellcheck="false" aria-label="Find text" />
+              <span id="browserFindCount" class="browser-find-count">0/0</span>
+              <button id="browserFindPrevBtn" class="subtle-button" type="button" title="Previous match" aria-label="Previous match">&#8593;</button>
+              <button id="browserFindNextBtn" class="subtle-button" type="button" title="Next match" aria-label="Next match">&#8595;</button>
+              <button id="browserFindCloseBtn" class="icon-button" type="button" title="Close Find" aria-label="Close Find"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button>
+            </div>
             <div class="browser-utilities">
               <div id="browserUtilityPanel" class="utility-panel" hidden><div class="card-heading"><h3 id="utilityPanelTitle"></h3><button class="icon-button" type="button" data-action="close-utility" aria-label="Close panel"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button></div><div id="browserUtilityContent"></div></div>
             </div>
+            <section id="captureOcrPanel" class="capture-ocr-panel" aria-label="Full-Page Capture and OCR Intelligence" hidden>
+              <div class="capture-ocr-header">
+                <div class="capture-ocr-title-group">
+                  <strong>Full-Page Capture &amp; OCR</strong>
+                  <span id="captureMetaBadge" class="capture-meta-badge">Ready</span>
+                </div>
+                <div class="capture-ocr-top-actions">
+                  <button id="captureFullPageBtn" class="primary-button capture-action-btn" type="button">Capture Full Page</button>
+                  <button id="captureExtractTextBtn" class="subtle-button capture-action-btn" type="button">Extract Text</button>
+                  <select id="captureOcrLangSelect" class="capture-select" aria-label="OCR language">
+                    <option value="eng">English (eng)</option>
+                    <option value="eng+spa">English + Spanish</option>
+                    <option value="eng+fra">English + French</option>
+                    <option value="eng+deu">English + German</option>
+                    <option value="eng+hin">English + Hindi</option>
+                    <option value="eng+tam">English + Tamil</option>
+                    <option value="eng+jpn">English + Japanese</option>
+                    <option value="eng+chi_sim">English + Chinese</option>
+                  </select>
+                  <button id="captureRunOcrBtn" class="subtle-button capture-action-btn" type="button">Run OCR</button>
+                  <button id="captureCancelBtn" class="subtle-button capture-cancel-btn" type="button" hidden>Cancel</button>
+                  <button id="captureDownloadShotBtn" class="subtle-button capture-action-btn" type="button" disabled>Download Screenshot</button>
+                  <button id="captureExportTextBtn" class="subtle-button capture-action-btn" type="button" disabled>Export Text</button>
+                  <button id="captureExportCsvBtn" class="subtle-button capture-action-btn" type="button" disabled>Export CSV</button>
+                  <button id="closeCapturePanelBtn" class="icon-button" type="button" aria-label="Close Capture & OCR" title="Close"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button>
+                </div>
+              </div>
+
+              <div id="captureProgressRow" class="capture-progress-row" hidden>
+                <div class="capture-progress-info">
+                  <span id="captureProgressLabel">Processing...</span>
+                  <strong id="captureProgressPercent">0%</strong>
+                </div>
+                <div class="capture-progress-track"><div id="captureProgressFill" class="capture-progress-fill" style="width: 0%"></div></div>
+              </div>
+
+              <div id="captureErrorBanner" class="capture-error-banner" hidden>
+                <span id="captureErrorMessage"></span>
+                <div class="capture-error-actions">
+                  <button id="captureRetryStitchBtn" class="subtle-button" type="button">Retry Scroll-Stitch</button>
+                  <button id="captureDomOnlyBtn" class="subtle-button" type="button">Extract DOM Only</button>
+                  <button id="captureDismissErrorBtn" class="subtle-button" type="button">Dismiss</button>
+                </div>
+              </div>
+
+              <div class="capture-ai-toolbar">
+                <input id="captureAiInput" type="text" class="capture-ai-input" placeholder="Ask Jarvis about this page or search extracted text..." autocomplete="off" />
+                <button id="captureAskJarvisBtn" class="primary-button" type="button">Ask Jarvis</button>
+                <button id="captureSummarizeBtn" class="subtle-button" type="button">Summarize Page</button>
+                <button id="captureSearchBtn" class="subtle-button" type="button">Search Page</button>
+                <button id="captureExplainBtn" class="subtle-button" type="button">Explain</button>
+                <button id="captureNotesBtn" class="subtle-button" type="button">Notes</button>
+                <select id="captureTranslateLang" class="capture-select" aria-label="Translation language">
+                  <option value="English">English</option>
+                  <option value="Spanish">Spanish</option>
+                  <option value="French">French</option>
+                  <option value="German">German</option>
+                  <option value="Hindi">Hindi</option>
+                  <option value="Tamil">Tamil</option>
+                  <option value="Japanese">Japanese</option>
+                  <option value="Chinese (Simplified)">Chinese</option>
+                </select>
+                <button id="captureTranslateBtn" class="subtle-button" type="button">Translate</button>
+              </div>
+
+              <div class="capture-ocr-body">
+                <div class="capture-preview-pane">
+                  <div class="capture-pane-heading">
+                    <span>Screenshot Preview</span>
+                    <span id="capturePreviewDims" class="capture-submeta">No capture yet</span>
+                  </div>
+                  <div id="capturePreviewBox" class="capture-preview-box">
+                    <p class="capture-empty-note">Click <strong>Capture Full Page</strong> or <strong>Extract Text</strong> to analyze the active tab.</p>
+                    <img id="capturePreviewImg" alt="Full-page screenshot preview" hidden />
+                  </div>
+                </div>
+
+                <div class="capture-results-pane">
+                  <div class="capture-result-tabs" role="tablist" aria-label="Extracted page views">
+                    <button class="capture-result-tab active" type="button" data-capture-tab="text" role="tab" aria-selected="true">Extracted Text</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="ocr" role="tab" aria-selected="false">OCR &amp; Boxes</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="tables" role="tab" aria-selected="false">Tables (CSV)</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="outline" role="tab" aria-selected="false">Links &amp; Headings</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="search" role="tab" aria-selected="false">Search</button>
+                    <button class="capture-result-tab" type="button" data-capture-tab="ai" role="tab" aria-selected="false">AI Insights</button>
+                    <button id="captureCopyTextBtn" class="subtle-button capture-copy-btn" type="button" disabled>Copy Text</button>
+                  </div>
+
+                  <div id="captureTabText" class="capture-tab-view active">
+                    <textarea id="captureTextOutput" class="capture-text-output" readonly placeholder="Extracted page text will appear here..."></textarea>
+                  </div>
+                  <div id="captureTabOcr" class="capture-tab-view" hidden>
+                    <div id="captureOcrOutput" class="capture-structured-output"><p class="capture-empty-note">Run OCR or hybrid extraction on an image-heavy or scanned page to see bounding boxes and layout analysis.</p></div>
+                  </div>
+                  <div id="captureTabTables" class="capture-tab-view" hidden>
+                    <div id="captureTablesOutput" class="capture-structured-output"><p class="capture-empty-note">No tables extracted yet.</p></div>
+                  </div>
+                  <div id="captureTabOutline" class="capture-tab-view" hidden>
+                    <div id="captureOutlineOutput" class="capture-structured-output"><p class="capture-empty-note">Headings and important links will appear here after extraction.</p></div>
+                  </div>
+                  <div id="captureTabSearch" class="capture-tab-view" hidden>
+                    <div id="captureSearchOutput" class="capture-structured-output"><p class="capture-empty-note">Enter a keyword above and click <strong>Search Page</strong>.</p></div>
+                  </div>
+                  <div id="captureTabAi" class="capture-tab-view" hidden>
+                    <div id="captureAiOutput" class="capture-structured-output"><p class="capture-empty-note">Use <strong>Ask Jarvis</strong>, <strong>Summarize Page</strong>, <strong>Translate</strong>, <strong>Explain</strong>, or <strong>Notes</strong> to analyze the extracted page locally.</p></div>
+                  </div>
+                </div>
+              </div>
+              <footer class="capture-ocr-footer">
+                <span class="capture-ocr-footer-note"><span class="feather-icon" data-feather="lock" aria-hidden="true"></span> OCR runs locally. AI analysis may use your configured backend.</span>
+                <span id="captureFooterStatus" class="capture-footer-status" role="status" aria-live="polite">Ready — capture or extract a page to begin.</span>
+              </footer>
+            </section>
             <div id="layout" class="browser-layout">
               <div id="browser" aria-label="Browser content"></div>
               <aside id="browserAssistantPanel" class="browser-assistant-panel" aria-label="Ask Jarvis" aria-hidden="true" inert>
@@ -223,12 +351,12 @@
                       <div class="cmd-box">
                         <textarea
                           id="cmd"
-                          placeholder="Ask Jarvis to browse, inspect project files, or install CLIs..."
+                          placeholder="Ask Jarvis to inspect or browse this page. Review and approve each action..."
                           rows="3"
                           autocomplete="off"
                           spellcheck="false"
                         ></textarea>
-                        <button id="submitCmdBtn" type="button" class="cmd-send-btn" title="Send Command" aria-label="Send command">
+                        <button id="submitCmdBtn" type="button" class="cmd-send-btn" title="Send Question" aria-label="Send question">
                           <span class="feather-icon" data-feather="send" aria-hidden="true"></span>
                         </button>
                       </div>
@@ -236,14 +364,52 @@
                   </div>
                 </section>
                 <section id="assistantLogsView" class="assistant-panel-view assistant-logs-view" role="tabpanel" aria-labelledby="assistantLogsTab" hidden inert>
-                  <div class="assistant-panel-toolbar">
-                    <button id="assistantDismissPopupBtn" class="subtle-button" type="button"><span class="feather-icon" data-feather="shield" aria-hidden="true"></span> Dismiss popup</button>
-                  </div>
-                  <div id="inactivityStatus" class="inactivity-status" role="status">Inactivity guard ready</div>
                   <div id="logs" class="panel-view active" role="log" aria-label="Jarvis activity logs" aria-live="polite"></div>
                 </section>
               </aside>
             </div>
+          </section>
+
+          <section id="pageAgentPage" class="app-page section-page page-agent-page" data-page-view="agent" hidden>
+            <div class="section-intro">
+              <div><p class="eyebrow">SAFE PAGE INSPECTION</p><h2>Page agent</h2><p class="muted">Inspect a site you own or are authorized to test. Jarvis reads the page and captures a screenshot; it does not click, submit forms, upload files, or download files.</p></div>
+              <span class="sample-badge">READ-ONLY · ALLOWLISTED ORIGINS</span>
+            </div>
+            <form id="pageAgentForm" class="dashboard-card page-agent-form">
+              <label class="form-field" for="pageAgentUrl">Page URL
+                <input id="pageAgentUrl" name="url" type="url" maxlength="2048" placeholder="http://localhost:4173" autocomplete="url" required />
+              </label>
+              <label class="form-field" for="pageAgentQuestion">What should Jarvis look for? <span class="muted">(optional)</span>
+                <textarea id="pageAgentQuestion" name="question" rows="3" maxlength="500" placeholder="Summarize this page or ask a question about its contents"></textarea>
+              </label>
+              <div class="page-agent-actions">
+                <button id="pageAgentSubmit" class="primary-button" type="submit"><span class="feather-icon" data-feather="search" aria-hidden="true"></span> Inspect page</button>
+                <p id="pageAgentStatus" class="page-agent-status" role="status" aria-live="polite"></p>
+              </div>
+              <p class="page-agent-note">Only exact origins in the comma-separated <code>JARVIS_AGENT_ALLOWED_ORIGINS</code> setting can be opened. By default, local development origins are allowed. Scripts are disabled and redirects are not followed; the initial GET still reaches the allowed site, so use trusted test origins.</p>
+            </form>
+            <section id="pageAgentResults" class="dashboard-card page-agent-results" aria-labelledby="pageAgentResultTitle" hidden>
+              <div class="card-heading">
+                <div><p class="eyebrow">INSPECTION RESULT</p><h3 id="pageAgentResultTitle">Page details</h3></div>
+                <span id="pageAgentResultMode" class="sample-badge">READ-ONLY</span>
+              </div>
+              <p id="pageAgentResultUrl" class="page-agent-result-url"></p>
+              <p id="pageAgentAnswer" class="page-agent-answer"></p>
+              <p id="pageAgentBlocked" class="page-agent-note"></p>
+              <img id="pageAgentScreenshot" class="page-agent-screenshot" alt="Screenshot of inspected page" hidden />
+              <div id="pageAgentHeadingsSection" class="page-agent-list-section" hidden>
+                <h4>Headings</h4>
+                <ul id="pageAgentHeadings"></ul>
+              </div>
+              <div id="pageAgentLinksSection" class="page-agent-list-section" hidden>
+                <h4>Same-origin links</h4>
+                <ul id="pageAgentLinks"></ul>
+              </div>
+              <details class="page-agent-text-details">
+                <summary>Extracted page text</summary>
+                <pre id="pageAgentText"></pre>
+              </details>
+            </section>
           </section>
 
           <section id="financePage" class="app-page section-page" data-page-view="finance" hidden>
@@ -344,28 +510,54 @@
           </section>
 
           <section id="foodPage" class="app-page section-page food-page" data-page-view="food" hidden>
-            <div class="section-intro">
-              <div><p class="eyebrow">PLAN A NOURISHING DAY</p><h2>Food</h2><p class="muted">Plan breakfast and dinner around protein and the produce you have.</p></div>
-              <span class="sample-badge">SAVED ON THIS DEVICE</span>
-            </div>
-            <section class="food-section">
-              <div class="food-section-heading"><div><p class="eyebrow">TODAY'S MEALS</p><h3>Meal today</h3></div><span id="foodTodayDate" class="muted"></span></div>
+            <nav class="food-category-nav" aria-label="Food planner sections">
+              <a href="#foodMealsSection"><span class="food-category-emoji">🥗</span><span><strong>Meal planner</strong><small>Breakfast &amp; dinner</small></span><span class="feather-icon" data-feather="arrow-up-right" aria-hidden="true"></span></a>
+              <a href="#foodProteinPanel"><span class="food-category-emoji">💪</span><span><strong>Protein tracker</strong><small>Keep your plan in view</small></span><span class="feather-icon" data-feather="arrow-up-right" aria-hidden="true"></span></a>
+              <a href="#foodProducePanel"><span class="food-category-emoji">🥬</span><span><strong>Fresh at home</strong><small>Your grocery list</small></span><span class="feather-icon" data-feather="arrow-up-right" aria-hidden="true"></span></a>
+            </nav>
+
+            <section class="food-section" id="foodMealsSection">
+              <div class="food-section-heading"><div><p class="eyebrow">MAKE IT A GOOD ONE</p><h3>Plan your meals</h3></div><span class="food-meal-date"><span class="feather-icon" data-feather="calendar" aria-hidden="true"></span> <span id="foodTodayDateLabel"></span></span></div>
               <div class="food-meals-grid">
                 <form class="dashboard-card food-meal-card" data-meal-form="breakfast">
-                  <div class="food-meal-heading"><div><span class="food-meal-icon feather-icon" data-feather="sunrise" aria-hidden="true"></span><div><p class="eyebrow">MORNING</p><h3>Breakfast</h3></div></div><span class="food-protein-value"><span id="breakfastProteinLabel">0</span> g protein</span></div>
-                  <label class="food-field">Meal plan<textarea id="breakfastFoods" name="foods" rows="2" maxlength="240" placeholder="Add your breakfast foods"></textarea></label>
-                  <div class="food-meal-actions"><label class="food-protein-input">Protein estimate <span><input id="breakfastProtein" name="protein" type="number" min="0" max="300" step="1" value="0" inputmode="numeric" /> g</span></label><button class="subtle-button" type="submit">Save breakfast</button></div>
+                  <div class="food-meal-heading"><div><span class="food-meal-icon breakfast-icon feather-icon" data-feather="sunrise" aria-hidden="true"></span><div><p class="eyebrow">A FRESH START</p><h3>Breakfast</h3></div></div><span class="food-protein-value"><span id="breakfastProteinLabel">0</span> g protein</span></div>
+                  <label class="food-field">What’s on the menu?<textarea id="breakfastFoods" name="foods" rows="2" maxlength="240" placeholder="e.g. yoghurt, berries &amp; granola"></textarea></label>
+                  <div class="food-meal-actions"><label class="food-protein-input">Protein estimate <span><input id="breakfastProtein" name="protein" type="number" min="0" max="300" step="1" value="0" inputmode="numeric" /> g</span></label><button class="subtle-button" type="submit">Save breakfast <span class="feather-icon" data-feather="check" aria-hidden="true"></span></button></div>
                 </form>
                 <form class="dashboard-card food-meal-card" data-meal-form="dinner">
-                  <div class="food-meal-heading"><div><span class="food-meal-icon dinner-icon feather-icon" data-feather="moon" aria-hidden="true"></span><div><p class="eyebrow">EVENING</p><h3>Dinner</h3></div></div><span class="food-protein-value"><span id="dinnerProteinLabel">0</span> g protein</span></div>
-                  <label class="food-field">Meal plan<textarea id="dinnerFoods" name="foods" rows="2" maxlength="240" placeholder="Add your dinner foods"></textarea></label>
-                  <div class="food-meal-actions"><label class="food-protein-input">Protein estimate <span><input id="dinnerProtein" name="protein" type="number" min="0" max="300" step="1" value="0" inputmode="numeric" /> g</span></label><button class="subtle-button" type="submit">Save dinner</button></div>
+                  <div class="food-meal-heading"><div><span class="food-meal-icon dinner-icon feather-icon" data-feather="moon" aria-hidden="true"></span><div><p class="eyebrow">WIND DOWN WELL</p><h3>Dinner</h3></div></div><span class="food-protein-value"><span id="dinnerProteinLabel">0</span> g protein</span></div>
+                  <label class="food-field">What’s on the menu?<textarea id="dinnerFoods" name="foods" rows="2" maxlength="240" placeholder="e.g. roasted veggies &amp; lentils"></textarea></label>
+                  <div class="food-meal-actions"><label class="food-protein-input">Protein estimate <span><input id="dinnerProtein" name="protein" type="number" min="0" max="300" step="1" value="0" inputmode="numeric" /> g</span></label><button class="subtle-button" type="submit">Save dinner <span class="feather-icon" data-feather="check" aria-hidden="true"></span></button></div>
                 </form>
               </div>
+              <details id="breakfastFoodPlan" class="food-plan-accordion" open>
+                <summary class="food-plan-summary">
+                  <span class="food-plan-summary-icon" aria-hidden="true">🍽️</span>
+                  <span class="food-plan-summary-copy">
+                    <strong>Food plan</strong>
+                    <span id="breakfastWeekRange"></span>
+                  </span>
+                  <span class="food-plan-summary-badge">7 days · 14 meals</span>
+                  <span class="food-plan-summary-chevron" aria-hidden="true"></span>
+                </summary>
+                <div class="food-plan-content">
+                  <p id="breakfastWeekStatus" class="food-plan-note" role="status" aria-live="polite">
+                    ✨ Sample breakfast and dinner recipes with approximate protein from ingredient portions.
+                  </p>
+                  <div id="breakfastWeekPlan" class="food-recipe-list" aria-label="Breakfast and dinner recipes for this week"></div>
+                </div>
+              </details>
             </section>
             <div class="food-content-grid">
-              <section class="dashboard-card food-protein-card">
-                <div class="card-heading"><div><p class="eyebrow">PROTEIN PLAN</p><h3>Protein by meal</h3></div><span class="sample-badge">YOUR ESTIMATES</span></div>
+              <section id="foodProteinPanel" class="dashboard-card food-protein-card">
+                <div class="card-heading food-protein-heading">
+                  <div>
+                    <p class="eyebrow food-protein-kicker">SMALL STEPS, GOOD FUEL</p>
+                    <h3>Protein by meal</h3>
+                    <p class="food-protein-caption">Your daily fuel, broken down by meal.</p>
+                  </div>
+                  <span class="food-panel-icon">💪</span>
+                </div>
                 <div class="food-protein-chart-wrap">
                   <div id="proteinPieChart" class="food-protein-pie" role="img" aria-label="No protein planned yet"></div>
                   <div class="food-protein-legend">
@@ -374,19 +566,65 @@
                     <div class="food-protein-total"><span>Planned total</span><strong><span id="totalChartProtein">0</span> g</strong></div>
                   </div>
                 </div>
-                <p class="chart-footnote">Enter your estimated protein for each meal. This is a planning aid, not nutrition advice.</p>
+                <p class="chart-footnote">Today’s breakfast and dinner use sample recipe estimates unless you save different values. Estimates are approximate planning aids, not nutrition advice.</p>
               </section>
-              <section class="dashboard-card food-produce-card">
-                <div class="card-heading"><div><p class="eyebrow">WHAT YOU HAVE</p><h3>Available fruits &amp; vegetables</h3></div></div>
+              <section id="foodProducePanel" class="dashboard-card food-produce-card">
+                <div class="card-heading food-produce-heading">
+                  <div>
+                    <p class="eyebrow food-produce-kicker">USE WHAT’S IN SEASON</p>
+                    <h3>Fresh at home</h3>
+                    <p class="food-produce-caption">Keep fresh foods close at hand.</p>
+                  </div>
+                  <span id="foodProduceCount" class="food-item-count">0 items</span>
+                </div>
                 <form id="produceForm" class="produce-form">
-                  <label class="visually-hidden" for="produceName">Fruit or vegetable</label>
-                  <input id="produceName" name="name" maxlength="48" placeholder="Add produce you have" required />
-                  <label class="visually-hidden" for="produceType">Produce type</label>
-                  <select id="produceType" name="type" aria-label="Produce type"><option value="fruit">Fruit</option><option value="vegetable">Vegetable</option></select>
+                  <label class="visually-hidden" for="produceName">Food item</label>
+                  <input id="produceName" name="name" maxlength="48" placeholder="Add food to your list" required />
+                  <label class="visually-hidden" for="produceType">Food category</label>
+                  <select id="produceType" name="type" aria-label="Food category"><option value="fruit">Fruit</option><option value="vegetable">Vegetable</option><option value="other">Other</option></select>
+                  <div class="produce-quantity-field">
+                    <label class="visually-hidden" for="produceQuantity">Quantity</label>
+                    <input id="produceQuantity" name="quantity" type="number" min="1" step="1" value="1" inputmode="decimal" aria-label="Food quantity" />
+                    <label class="visually-hidden" for="produceUnit">Quantity unit</label>
+                    <select id="produceUnit" name="unit" aria-label="Quantity unit"><option value="count">count</option><option value="kg">kg</option></select>
+                  </div>
                   <button class="primary-button" type="submit" aria-label="Add produce"><span class="feather-icon" data-feather="plus" aria-hidden="true"></span></button>
                 </form>
-                <div class="produce-group"><h4>Fruits</h4><div id="availableFruits" class="produce-list"></div></div>
-                <div class="produce-group"><h4>Vegetables</h4><div id="availableVegetables" class="produce-list"></div></div>
+                <section class="food-available-panel" aria-labelledby="foodAvailableTitle">
+                  <div class="food-available-heading">
+                    <div>
+                      <h4 id="foodAvailableTitle">Available foods</h4>
+                      <p>Tap an item to add it to your fresh list.</p>
+                    </div>
+                    <span id="foodCatalogStatus" class="food-catalog-status" role="status" aria-live="polite">Loading food samples…</span>
+                  </div>
+                  <div class="food-available-categories">
+                    <section class="food-available-category" data-food-type="fruit" aria-labelledby="availableFruitTitle">
+                      <h5 id="availableFruitTitle"><span aria-hidden="true">🍓</span> Fruits</h5>
+                      <div id="foodAvailableFruits" class="food-available-grid" aria-label="Available fruits"></div>
+                    </section>
+                    <section class="food-available-category" data-food-type="vegetable" aria-labelledby="availableVegetableTitle">
+                      <h5 id="availableVegetableTitle"><span aria-hidden="true">🥬</span> Vegetables</h5>
+                      <div id="foodAvailableVegetables" class="food-available-grid" aria-label="Available vegetables"></div>
+                    </section>
+                    <section class="food-available-category" data-food-type="other" aria-labelledby="availableOtherTitle">
+                      <h5 id="availableOtherTitle"><span aria-hidden="true">🧺</span> Other</h5>
+                      <div id="foodAvailableOther" class="food-available-grid" aria-label="Other available foods"></div>
+                    </section>
+                  </div>
+                </section>
+                <div class="produce-group">
+                  <h4><span class="produce-group-icon" aria-hidden="true">🍎</span>Fruits</h4>
+                  <div id="availableFruits" class="produce-list"></div>
+                </div>
+                <div class="produce-group">
+                  <h4><span class="produce-group-icon" aria-hidden="true">🥬</span>Vegetables</h4>
+                  <div id="availableVegetables" class="produce-list"></div>
+                </div>
+                <div class="produce-group">
+                  <h4><span class="produce-group-icon" aria-hidden="true">🧺</span>Other</h4>
+                  <div id="availableOtherFoods" class="produce-list"></div>
+                </div>
                 <p class="chart-footnote">Your produce list is saved locally on this device.</p>
               </section>
             </div>
@@ -554,6 +792,13 @@
           Jarvis AI Auth Token (stored in OS secure storage)
           <input id="settingAiAuthToken" name="aiAuthToken" type="password" autocomplete="off" placeholder="Optional bearer token" />
         </label>
+
+        <div class="browser-chrome-tools-row">
+          <button id="printPageBtn" class="subtle-button" type="button">Print Page</button>
+          <button id="savePdfBtn" class="subtle-button" type="button">Save as PDF</button>
+          <button id="openDevToolsBtn" class="subtle-button" type="button">DevTools (F12)</button>
+          <button id="clearBrowsingDataBtn" class="subtle-button delete-event" type="button">Clear Cookies &amp; Cache</button>
+        </div>
 
         <div class="event-form-actions">
           <button id="clearHistoryBtn" class="subtle-button delete-event" type="button">Clear History</button>

@@ -11,7 +11,7 @@ import { formatNavigationTarget } from "@jarvis/browser-core";
 (() => {
   function getBackendUrl() {
     const configured = window.jarvisCore?.settings?.getAllSync?.()?.aiBackendUrl;
-    return configured || window.aiState?.backendUrl || "http://localhost:9000";
+    return configured || window.aiState?.backendUrl || "http://127.0.0.1:9000";
   }
 
   function getBrowserAPI() {
@@ -60,11 +60,44 @@ import { formatNavigationTarget } from "@jarvis/browser-core";
         }
       }
     }
+    updateUrlSecurityBadge(formatted);
+  }
 
-    const activeTab = core?.tabStore?.getActiveTab?.();
-    if (!activeTab?.isPrivate) {
-      notifyBackendActiveTab(formatted);
+  function updateUrlSecurityBadge(url) {
+    const badge = document.getElementById("urlSecurityBadge");
+    if (!badge) return;
+    const raw = String(url || "").trim().toLowerCase();
+    const isSecure = raw.startsWith("https://") || raw.startsWith("file://") || raw === "" || raw === "about:blank";
+    badge.classList.toggle("insecure", !isSecure);
+    badge.title = isSecure ? "Connection is secure (HTTPS)" : "Connection is not secure (HTTP)";
+  }
+
+  function openFindBar() {
+    const bar = document.getElementById("browserFindBar");
+    const input = document.getElementById("browserFindInput");
+    if (!bar) return;
+    bar.hidden = false;
+    window.resizeBrowser?.();
+    if (input) {
+      input.focus();
+      input.select();
     }
+  }
+
+  function closeFindBar() {
+    const bar = document.getElementById("browserFindBar");
+    const countEl = document.getElementById("browserFindCount");
+    if (bar) bar.hidden = true;
+    if (countEl) countEl.textContent = "0/0";
+    getBrowserAPI()?.stopFindInPage?.().catch(() => {});
+    window.resizeBrowser?.();
+  }
+
+  function toggleFindInPageBar() {
+    const bar = document.getElementById("browserFindBar");
+    if (!bar) return;
+    if (bar.hidden) openFindBar();
+    else closeFindBar();
   }
 
   async function goBack() {
@@ -94,27 +127,6 @@ import { formatNavigationTarget } from "@jarvis/browser-core";
     }
   }
 
-  async function notifyBackendActiveTab(url, title = "", tabId = "") {
-    const backendUrl = getBackendUrl();
-    if (!window.electronAPI && /\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(backendUrl)) {
-      return;
-    }
-    if (window.jarvisCore?.isCapacitor && backendUrl.includes("localhost")) {
-      return;
-    }
-    try {
-      const token = window.jarvisCore?.settings?.getAllSync?.()?.aiAuthToken;
-      await fetch(`${backendUrl}/active-tab`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ url, title, tabId }),
-      });
-    } catch {}
-  }
-
   let uiBound = false;
   function setupNavigationUI() {
     if (uiBound) return;
@@ -141,15 +153,65 @@ import { formatNavigationTarget } from "@jarvis/browser-core";
     if (forwardBtn) forwardBtn.onclick = goForward;
     if (reloadBtn) reloadBtn.onclick = reloadPage;
 
+    const findInput = document.getElementById("browserFindInput");
+    const findPrevBtn = document.getElementById("browserFindPrevBtn");
+    const findNextBtn = document.getElementById("browserFindNextBtn");
+    const findCloseBtn = document.getElementById("browserFindCloseBtn");
+    const zoomBtn = document.getElementById("browserZoomButton");
+
+    const triggerFind = (forward = true, findNext = false) => {
+      const query = findInput?.value || "";
+      if (!query) {
+        getBrowserAPI()?.stopFindInPage?.().catch(() => {});
+        const countEl = document.getElementById("browserFindCount");
+        if (countEl) countEl.textContent = "0/0";
+        return;
+      }
+      getBrowserAPI()?.findInPage?.(query, { forward, findNext }).catch(() => {});
+    };
+
+    findInput?.addEventListener("input", () => triggerFind(true, false));
+    findInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        triggerFind(!e.shiftKey, true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeFindBar();
+      }
+    });
+    findNextBtn?.addEventListener("click", () => triggerFind(true, true));
+    findPrevBtn?.addEventListener("click", () => triggerFind(false, true));
+    findCloseBtn?.addEventListener("click", closeFindBar);
+    zoomBtn?.addEventListener("click", () => {
+      getBrowserAPI()?.resetZoom?.().catch(() => {});
+    });
+
     const bindUrlListener = () => {
       const api = getBrowserAPI();
       if (api && typeof api.onURLChanged === "function") {
-        api.onURLChanged((url, details) => {
+        api.onURLChanged((url) => {
           if (urlInput && document.activeElement !== urlInput) {
             urlInput.value = url;
           }
-          if (!details?.isPrivate) {
-            notifyBackendActiveTab(url, details?.title || "", details?.tabId || "");
+          updateUrlSecurityBadge(url);
+        });
+      }
+      if (api && typeof api.onFindResult === "function") {
+        api.onFindResult((res) => {
+          const countEl = document.getElementById("browserFindCount");
+          if (countEl) {
+            countEl.textContent = `${res.activeMatchOrdinal || 0}/${res.matches || 0}`;
+          }
+        });
+      }
+      if (api && typeof api.onBrowserShortcut === "function") {
+        api.onBrowserShortcut((ev) => {
+          if (ev?.action === "focus-url" && urlInput) {
+            urlInput.focus();
+            urlInput.select();
+          } else if (ev?.action === "find-in-page") {
+            openFindBar();
           }
         });
       }
@@ -164,7 +226,8 @@ import { formatNavigationTarget } from "@jarvis/browser-core";
   window.goForward = goForward;
   window.reloadPage = reloadPage;
   window.formatURL = formatURL;
-  window.notifyBackendActiveTab = notifyBackendActiveTab;
+  window.updateUrlSecurityBadge = updateUrlSecurityBadge;
+  window.toggleFindInPageBar = toggleFindInPageBar;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", setupNavigationUI);

@@ -11,6 +11,7 @@
 # production
 /build
 /dist
+.vercel
 apps/*/dist
 apps/mobile/www
 packages/*/dist

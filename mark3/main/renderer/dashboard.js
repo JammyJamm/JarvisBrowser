@@ -1,3 +1,5 @@
+import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
+
 (() => {
   const keys = {
     theme: "jarvis.dashboard.theme",
@@ -30,6 +32,164 @@
     "Other",
   ];
 
+  const SAMPLE_BREAKFAST_RECIPES = [
+    {
+      name: "Banana & Curd Breakfast Bowl",
+      ingredients: [
+        { name: "Bananas", amount: "1 medium", proteinGrams: 1.3 },
+        { name: "Curd", amount: "150 g", proteinGrams: 5.3 },
+        { name: "Strawberries", amount: "50 g", proteinGrams: 0.3 },
+      ],
+      steps: ["Slice the banana and strawberries.", "Spoon curd into a bowl and top with fruit."],
+    },
+    {
+      name: "Spinach & Tomato Egg Scramble",
+      ingredients: [
+        { name: "Eggs", amount: "2", proteinGrams: 12.6 },
+        { name: "Spinach", amount: "30 g", proteinGrams: 0.9 },
+        { name: "Tomatoes", amount: "100 g", proteinGrams: 0.9 },
+      ],
+      steps: ["Chop the tomatoes and wilt the spinach in a warm pan.", "Add beaten eggs and scramble until set."],
+    },
+    {
+      name: "Mango Curd Smoothie Bowl",
+      ingredients: [
+        { name: "Mangoes", amount: "1 medium", proteinGrams: 1.4 },
+        { name: "Curd", amount: "150 g", proteinGrams: 5.3 },
+        { name: "Strawberries", amount: "50 g", proteinGrams: 0.3 },
+      ],
+      steps: ["Blend mango with curd until smooth.", "Pour into a bowl and add sliced strawberries."],
+    },
+    {
+      name: "Paneer & Spinach Skillet",
+      ingredients: [
+        { name: "Paneer", amount: "100 g", proteinGrams: 18.3 },
+        { name: "Spinach", amount: "30 g", proteinGrams: 0.9 },
+        { name: "Tomatoes", amount: "100 g", proteinGrams: 0.9 },
+      ],
+      steps: ["Warm chopped tomatoes in a pan and add spinach.", "Fold in paneer and cook until heated through."],
+    },
+    {
+      name: "Apple & Strawberry Curd Bowl",
+      ingredients: [
+        { name: "Apples", amount: "1 medium", proteinGrams: 0.5 },
+        { name: "Strawberries", amount: "50 g", proteinGrams: 0.3 },
+        { name: "Curd", amount: "150 g", proteinGrams: 5.3 },
+      ],
+      steps: ["Dice the apples and slice the strawberries.", "Serve the fruit over a bowl of curd."],
+    },
+    {
+      name: "Broccoli & Egg Breakfast Skillet",
+      ingredients: [
+        { name: "Broccoli", amount: "100 g", proteinGrams: 2.8 },
+        { name: "Eggs", amount: "2", proteinGrams: 12.6 },
+        { name: "Tomatoes", amount: "100 g", proteinGrams: 0.9 },
+      ],
+      steps: ["Cook chopped broccoli and tomatoes in a pan until tender.", "Add beaten eggs and cook until set."],
+    },
+    {
+      name: "Carrot Paneer Breakfast Hash",
+      ingredients: [
+        { name: "Carrots", amount: "1 medium", proteinGrams: 0.6 },
+        { name: "Paneer", amount: "75 g", proteinGrams: 13.7 },
+        { name: "Eggs", amount: "1", proteinGrams: 6.3 },
+      ],
+      steps: ["Grate the carrots and crumble the paneer.", "Cook together in a pan, then top with a cooked egg."],
+    },
+  ];
+
+  const SAMPLE_DINNER_RECIPES = [
+    {
+      name: "Paneer, Spinach & Tomato Skillet",
+      ingredients: [
+        { name: "Paneer", amount: "100 g", proteinGrams: 18.3 },
+        { name: "Spinach", amount: "50 g", proteinGrams: 1.5 },
+        { name: "Tomatoes", amount: "100 g", proteinGrams: 0.9 },
+      ],
+      steps: [
+        "Warm chopped tomatoes with your usual spices.",
+        "Fold in spinach and paneer; cook until the spinach wilts and paneer is hot.",
+      ],
+    },
+    {
+      name: "Broccoli & Egg Dinner Bowl",
+      ingredients: [
+        { name: "Eggs", amount: "2", proteinGrams: 12.6 },
+        { name: "Broccoli", amount: "150 g", proteinGrams: 4.2 },
+        { name: "Tomatoes", amount: "100 g", proteinGrams: 0.9 },
+      ],
+      steps: [
+        "Cook chopped broccoli and tomatoes in a pan until tender.",
+        "Add beaten eggs and stir until fully cooked.",
+      ],
+    },
+    {
+      name: "Carrot Paneer Curry Bowl",
+      ingredients: [
+        { name: "Paneer", amount: "75 g", proteinGrams: 13.7 },
+        { name: "Carrots", amount: "100 g", proteinGrams: 0.9 },
+        { name: "Curd", amount: "100 g", proteinGrams: 3.5 },
+      ],
+      steps: [
+        "Cook grated carrots with chopped tomatoes and your usual spices.",
+        "Stir in paneer, then fold in curd off the heat.",
+      ],
+    },
+    {
+      name: "Spinach Tomato Egg Curry",
+      ingredients: [
+        { name: "Eggs", amount: "2", proteinGrams: 12.6 },
+        { name: "Spinach", amount: "50 g", proteinGrams: 1.5 },
+        { name: "Tomatoes", amount: "150 g", proteinGrams: 1.4 },
+      ],
+      steps: [
+        "Cook chopped tomatoes until soft, then stir in spinach.",
+        "Add beaten eggs and cook until set.",
+      ],
+    },
+    {
+      name: "Paneer & Broccoli Skillet",
+      ingredients: [
+        { name: "Paneer", amount: "100 g", proteinGrams: 18.3 },
+        { name: "Broccoli", amount: "100 g", proteinGrams: 2.8 },
+        { name: "Tomatoes", amount: "100 g", proteinGrams: 0.9 },
+      ],
+      steps: [
+        "Cook broccoli and tomatoes until tender.",
+        "Add paneer and warm through with your preferred seasoning.",
+      ],
+    },
+    {
+      name: "Egg & Carrot Veggie Pan",
+      ingredients: [
+        { name: "Eggs", amount: "2", proteinGrams: 12.6 },
+        { name: "Carrots", amount: "100 g", proteinGrams: 0.9 },
+        { name: "Broccoli", amount: "100 g", proteinGrams: 2.8 },
+      ],
+      steps: [
+        "Cook sliced carrots and broccoli until tender.",
+        "Pour in beaten eggs and cook, stirring, until set.",
+      ],
+    },
+    {
+      name: "Paneer & Spinach Curd Bowl",
+      ingredients: [
+        { name: "Paneer", amount: "75 g", proteinGrams: 13.7 },
+        { name: "Spinach", amount: "30 g", proteinGrams: 0.9 },
+        { name: "Curd", amount: "150 g", proteinGrams: 5.3 },
+      ],
+      steps: [
+        "Warm paneer and spinach in a pan until the spinach wilts.",
+        "Let it cool slightly, then serve with curd and seasoning.",
+      ],
+    },
+  ];
+
+  const SAMPLE_MEAL_RECIPES = {
+    breakfast: SAMPLE_BREAKFAST_RECIPES,
+    dinner: SAMPLE_DINNER_RECIPES,
+  };
+
   const pages = new Set([
     "dashboard",
     "browser",
@@ -37,6 +197,7 @@
     "health",
     "calendar",
     "food",
+    "agent",
   ]);
 
   const load = (key, fallback) => {
@@ -74,6 +235,18 @@
     const day = String(date.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
   };
+
+  function normalizeFoodQuantity(value, unit) {
+    const quantity = Number(value);
+    if (!Number.isFinite(quantity) || quantity <= 0) return null;
+    if (unit === "count") return Math.max(1, Math.round(quantity));
+    const kilograms = Number(quantity.toFixed(2));
+    return kilograms > 0 ? kilograms : null;
+  }
+
+  function formatFoodQuantity(value) {
+    return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
+  }
 
   let currentLocationCoordinates = null;
   let savedHomeDestinationUnavailable = false;
@@ -728,6 +901,9 @@
     financeTransactions: load(keys.financeTransactions, []),
     financeBudgets: load(keys.financeBudgets, {}),
   };
+  let availableFoodItems = DEFAULT_AVAILABLE_FOODS;
+  let foodCatalogLoading = false;
+  let foodCatalogLoaded = false;
 
   if (!Array.isArray(store.bookmarks)) store.bookmarks = [];
   if (!Array.isArray(store.history)) store.history = [];
@@ -919,7 +1095,7 @@
     return candidates.some((c) => allowed.has(c));
   }
 
-  const OFFICE_API_BASE = window.aiState?.backendUrl || "http://localhost:9000";
+  const OFFICE_API_BASE = window.aiState?.backendUrl || "http://127.0.0.1:9000";
 
   async function callOfficeApi(methodName, httpPath, httpMethod = "GET", body = null) {
     if (window.officeTimerAPI && typeof window.officeTimerAPI[methodName] === "function") {
@@ -1489,8 +1665,20 @@
       item &&
       typeof item.id === "string" &&
       typeof item.name === "string" &&
-      ["fruit", "vegetable"].includes(item.type),
-  );
+      ["fruit", "vegetable", "other"].includes(item.type),
+  ).map((item) => {
+    const unit =
+      item.unit === "kg" || item.unit === "count"
+        ? item.unit
+        : item.type === "fruit"
+          ? "count"
+          : "kg";
+    return {
+      ...item,
+      unit,
+      quantity: normalizeFoodQuantity(item.quantity, unit) || 1,
+    };
+  });
 
   store.tabs = store.tabs.filter(
     (tab) => tab && typeof tab.id === "string" && validWebUrl(tab.url),
@@ -1558,6 +1746,17 @@
       setBrowserAssistantOpen(true, true);
       return;
     }
+    if (name === "agent") {
+      setPage("browser");
+      document.querySelectorAll(".nav-link[data-page]").forEach((button) => {
+        const selected = button.dataset.page === "agent";
+        button.classList.toggle("active", selected);
+        if (selected) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+      });
+      setBrowserAssistantOpen(true, true);
+      return;
+    }
     if (!pages.has(name)) return;
 
     document.body.dataset.page = name;
@@ -1609,16 +1808,187 @@
     }, {});
   }
 
+  function getCurrentBreakfastWeek() {
+    const monday = new Date();
+    monday.setHours(0, 0, 0, 0);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(monday);
+      date.setDate(monday.getDate() + index);
+      return formatDateKey(date);
+    });
+  }
+
+  function getRecipeProteinGrams(recipe) {
+    return Math.round(
+      recipe.ingredients.reduce(
+        (total, ingredient) => total + ingredient.proteinGrams,
+        0,
+      ),
+    );
+  }
+
+  function createMealRecipeAccordion(date, isToday, meal, recipe) {
+    const proteinGrams = getRecipeProteinGrams(recipe);
+    const card = makeElement("details", "food-recipe-accordion");
+    card.dataset.date = date;
+    card.dataset.today = String(isToday);
+    card.dataset.meal = meal;
+    card.dataset.proteinGrams = String(proteinGrams);
+    card.open = isToday && meal === "breakfast";
+
+    const summary = makeElement("summary", "food-recipe-summary");
+    const recipeHeading = makeElement("span", "food-recipe-heading");
+    recipeHeading.append(
+      makeElement(
+        "span",
+        "food-recipe-meal-label",
+        `${meal === "breakfast" ? "Breakfast" : "Dinner"} · ~${proteinGrams} g protein`,
+      ),
+      makeElement("strong", "", recipe.name),
+    );
+    const foodIcons = makeElement("span", "food-recipe-food-icons");
+    recipe.ingredients.forEach((ingredient) => {
+      const food = availableFoodItems.find(
+        (item) =>
+          item.name.toLocaleLowerCase() === ingredient.name.toLocaleLowerCase(),
+      );
+      const icon = makeElement(
+        "span",
+        "food-recipe-food-icon",
+        food?.emoji || "🍴",
+      );
+      icon.setAttribute("role", "img");
+      icon.setAttribute("aria-label", ingredient.name);
+      foodIcons.append(icon);
+    });
+    recipeHeading.append(foodIcons);
+    summary.append(
+      makeElement(
+        "span",
+        "food-recipe-meal-icon",
+        meal === "breakfast" ? "🌅" : "🌙",
+      ),
+      recipeHeading,
+    );
+    card.append(summary);
+
+    const recipeDetails = makeElement("div", "food-recipe-details");
+    recipeDetails.append(
+      makeElement(
+        "p",
+        "food-recipe-protein-estimate",
+        `💪 Approx. ${proteinGrams} g protein per serving`,
+      ),
+      makeElement("h5", "food-recipe-section-title", "🧺 Ingredients"),
+    );
+    const ingredients = makeElement("div", "food-recipe-ingredients");
+    recipe.ingredients.forEach((ingredient) => {
+      const food = availableFoodItems.find(
+        (item) =>
+          item.name.toLocaleLowerCase() === ingredient.name.toLocaleLowerCase(),
+      );
+      const item = makeElement("span", "food-recipe-ingredient");
+      item.append(
+        makeElement("span", "food-recipe-ingredient-icon", food?.emoji || "🍴"),
+        makeElement("span", "", `${ingredient.amount} ${ingredient.name}`),
+      );
+      ingredients.append(item);
+    });
+    recipeDetails.append(
+      ingredients,
+      makeElement("h5", "food-recipe-section-title food-recipe-method-title", "👩‍🍳 How to cook"),
+    );
+    const steps = makeElement("ol", "food-recipe-steps");
+    recipe.steps.forEach((step) => steps.append(makeElement("li", "", step)));
+    recipeDetails.append(steps);
+    card.append(recipeDetails);
+    return card;
+  }
+
+  function renderWeeklyMealPlan() {
+    const weekDates = getCurrentBreakfastWeek();
+    const container = document.getElementById("breakfastWeekPlan");
+    const status = document.getElementById("breakfastWeekStatus");
+    const today = formatDateKey(new Date());
+    const formatDate = new Intl.DateTimeFormat(undefined, {
+      weekday: "long",
+      month: "short",
+      day: "numeric",
+    });
+    const toDate = (dateKey) => {
+      const [year, month, day] = dateKey.split("-").map(Number);
+      return new Date(year, month - 1, day);
+    };
+    document.getElementById("breakfastWeekRange").textContent =
+      `${formatDate.format(toDate(weekDates[0]))} – ${formatDate.format(toDate(weekDates[6]))}`;
+    status.dataset.state = "sample";
+    status.textContent =
+      "✨ Breakfast and dinner are planned for each day. Protein is estimated from sample ingredient portions.";
+    container.replaceChildren(
+      ...weekDates.map((date, index) => {
+        const breakfastProtein = getRecipeProteinGrams(
+          SAMPLE_BREAKFAST_RECIPES[index],
+        );
+        const dinnerProtein = getRecipeProteinGrams(SAMPLE_DINNER_RECIPES[index]);
+        const card = makeElement("section", "food-day-plan");
+        card.dataset.date = date;
+        card.dataset.today = String(date === today);
+        card.dataset.proteinGrams = String(breakfastProtein + dinnerProtein);
+
+        const dayHeader = makeElement("div", "food-day-header");
+        dayHeader.append(
+          makeElement("span", "food-day-date", formatDate.format(toDate(date))),
+          makeElement(
+            "span",
+            "food-day-protein-badge",
+            `${breakfastProtein + dinnerProtein} g total`,
+          ),
+        );
+        card.append(dayHeader);
+
+        const mealPlans = makeElement("div", "food-day-meals");
+        ["breakfast", "dinner"].forEach((meal) => {
+          mealPlans.append(
+            createMealRecipeAccordion(
+              date,
+              date === today,
+              meal,
+              SAMPLE_MEAL_RECIPES[meal][index],
+            ),
+          );
+        });
+        card.append(mealPlans);
+        return card;
+      }),
+    );
+  }
+
   function renderFoodPage() {
     const today = new Date();
     const dateKey = formatDateKey(today);
     const plan = getFoodPlan(dateKey);
-    document.getElementById("foodTodayDate").textContent =
-      new Intl.DateTimeFormat(undefined, {
+    const todayWeekIndex = getCurrentBreakfastWeek().indexOf(dateKey);
+    ["breakfast", "dinner"].forEach((meal) => {
+      const sampleRecipe = SAMPLE_MEAL_RECIPES[meal][todayWeekIndex];
+      const savedMeal = store.foodPlans[dateKey]?.[meal];
+      const hasSavedMeal =
+        savedMeal?.isSaved === true ||
+        savedMeal &&
+        (String(savedMeal.foods || "").trim() ||
+          Number(savedMeal.protein) > 0);
+      if (!hasSavedMeal && sampleRecipe) {
+        plan[meal].foods = sampleRecipe.name;
+        plan[meal].protein = getRecipeProteinGrams(sampleRecipe);
+      }
+    });
+    const formattedDate = new Intl.DateTimeFormat(undefined, {
         weekday: "long",
         month: "long",
         day: "numeric",
       }).format(today);
+    document.getElementById("foodTodayDateLabel").textContent = formattedDate;
+    renderWeeklyMealPlan();
 
     ["breakfast", "dinner"].forEach((meal) => {
       document.getElementById(`${meal}Foods`).value = plan[meal].foods;
@@ -1637,8 +2007,8 @@
       : 0;
     const chart = document.getElementById("proteinPieChart");
     chart.style.background = totalProtein
-      ? `conic-gradient(var(--color-primary) 0% ${breakfastPercent}%, var(--color-secondary) ${breakfastPercent}% 100%)`
-      : "conic-gradient(var(--color-border) 0% 100%)";
+      ? `conic-gradient(var(--food-protein-breakfast) 0% ${breakfastPercent}%, var(--food-protein-dinner) ${breakfastPercent}% 100%)`
+      : "conic-gradient(var(--food-protein-track) 0% 100%)";
     chart.setAttribute(
       "aria-label",
       totalProtein
@@ -1649,6 +2019,14 @@
     document.getElementById("totalChartProtein").textContent =
       String(totalProtein);
     renderProduce();
+    void loadAvailableFoodCatalog();
+  }
+
+  function updateFoodProduceCount() {
+    const produceCount = store.produce.length;
+
+    document.getElementById("foodProduceCount").textContent =
+      `${produceCount} ${produceCount === 1 ? "item" : "items"}`;
   }
 
   function renderProduceGroup(type, containerId) {
@@ -1659,7 +2037,11 @@
         makeElement(
           "span",
           "produce-empty",
-          `No ${type === "fruit" ? "fruits" : "vegetables"} added yet`,
+          type === "fruit"
+            ? "No fruits added yet"
+            : type === "vegetable"
+              ? "No vegetables added yet"
+              : "No other foods added yet",
         ),
       );
       return;
@@ -1668,11 +2050,21 @@
     container.replaceChildren(
       ...items.map((item) => {
         const chip = makeElement("span", "produce-chip");
-        chip.append(makeElement("span", "", item.name));
+        chip.append(makeElement("span", "produce-chip-name", item.name));
+        chip.append(
+          makeElement(
+            "span",
+            "produce-chip-quantity",
+            `${formatFoodQuantity(item.quantity)} ${item.unit}`,
+          ),
+        );
         const remove = makeElement("button", "produce-remove");
         remove.type = "button";
         remove.dataset.removeProduce = item.id;
-        remove.setAttribute("aria-label", `Remove ${item.name}`);
+        remove.setAttribute(
+          "aria-label",
+          `Remove ${item.name}, ${formatFoodQuantity(item.quantity)} ${item.unit}`,
+        );
         remove.append(makeFeatherIcon("x"));
         chip.append(remove);
         return chip;
@@ -1680,9 +2072,116 @@
     );
   }
 
+  function createAvailableFoodButton(item) {
+    const existing = store.produce.find(
+      (produce) =>
+        produce.type === item.type &&
+        produce.name.toLocaleLowerCase() === item.name.toLocaleLowerCase() &&
+        produce.unit === item.unit,
+    );
+    const button = makeElement("button", "available-food-option");
+    button.type = "button";
+    button.dataset.addAvailableFood = item.id;
+    button.classList.toggle("has-quantity", Boolean(existing));
+    button.setAttribute(
+      "aria-label",
+      existing
+        ? `Add ${formatFoodQuantity(item.defaultQuantity)} ${item.unit} of ${item.name}; current amount ${formatFoodQuantity(existing.quantity)} ${existing.unit}`
+        : `Add ${formatFoodQuantity(item.defaultQuantity)} ${item.unit} of ${item.name}`,
+    );
+    button.append(
+      makeElement("span", "available-food-emoji", item.emoji),
+      makeElement("span", "available-food-name", item.name),
+      makeElement(
+        "span",
+        "available-food-action",
+        `+${formatFoodQuantity(item.defaultQuantity)} ${item.unit}`,
+      ),
+    );
+    return button;
+  }
+
+  function renderAvailableFoodGroup(type, containerId) {
+    const container = document.getElementById(containerId);
+    container.replaceChildren(
+      ...availableFoodItems
+        .filter((item) => item.type === type)
+        .map(createAvailableFoodButton),
+    );
+  }
+
+  function renderAvailableFoodItems() {
+    renderAvailableFoodGroup("fruit", "foodAvailableFruits");
+    renderAvailableFoodGroup("vegetable", "foodAvailableVegetables");
+    renderAvailableFoodGroup("other", "foodAvailableOther");
+  }
+
+  function updateProduceQuantityConstraints() {
+    const unit = document.getElementById("produceUnit").value;
+    const quantityInput = document.getElementById("produceQuantity");
+    quantityInput.min = unit === "count" ? "1" : "0.1";
+    quantityInput.step = unit === "count" ? "1" : "0.1";
+    const quantity = Number(quantityInput.value);
+    if (unit === "count" && Number.isFinite(quantity) && quantity > 0) {
+      quantityInput.value = String(Math.max(1, Math.round(quantity)));
+    }
+  }
+
+  function updateProduceEntryDefaults() {
+    const name = document.getElementById("produceName").value.trim();
+    const catalogItem = availableFoodItems.find(
+      (item) => item.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+    );
+    const typeSelect = document.getElementById("produceType");
+    const unitSelect = document.getElementById("produceUnit");
+    const quantityInput = document.getElementById("produceQuantity");
+
+    if (catalogItem) {
+      typeSelect.value = catalogItem.type;
+      unitSelect.value = catalogItem.unit;
+      quantityInput.value = String(catalogItem.defaultQuantity);
+    } else {
+      unitSelect.value = typeSelect.value === "fruit" ? "count" : "kg";
+      quantityInput.value = "1";
+    }
+    updateProduceQuantityConstraints();
+  }
+
+  async function loadAvailableFoodCatalog() {
+    if (foodCatalogLoaded || foodCatalogLoading) return;
+    foodCatalogLoading = true;
+    const status = document.getElementById("foodCatalogStatus");
+    status.dataset.state = "loading";
+    status.textContent = "Connecting to Firebase…";
+
+    try {
+      const { getAvailableFoodItems } = await import(
+        "../../database/foodCatalogService.js"
+      );
+      const result = await getAvailableFoodItems();
+      if (!result.success) {
+        throw new Error(result.error || "Firebase food catalog is unavailable.");
+      }
+      availableFoodItems = result.items;
+      foodCatalogLoaded = true;
+      status.dataset.state = "connected";
+      status.textContent = "Sample foods synced from Firebase.";
+    } catch (error) {
+      console.error("[Food] Unable to load the Firebase food catalog:", error);
+      status.dataset.state = "offline";
+      status.textContent = `Firebase unavailable; showing demo foods. ${error.message}`;
+    } finally {
+      foodCatalogLoading = false;
+      renderAvailableFoodItems();
+    }
+  }
+
   function renderProduce() {
     renderProduceGroup("fruit", "availableFruits");
     renderProduceGroup("vegetable", "availableVegetables");
+    renderProduceGroup("other", "availableOtherFoods");
+    updateFoodProduceCount();
+    renderAvailableFoodItems();
   }
 
   function resizeBrowserHost() {
@@ -1707,6 +2206,7 @@
       }
     }
   }
+  window.resizeJarvisBrowserHost = resizeBrowserHost;
 
   function renderTabs() {
     // Unified tab bar rendering is owned by tabs.js + TabStore
@@ -2285,7 +2785,7 @@
     document.getElementById("settingBlockPopups").checked = values.blockPopups !== false;
     document.getElementById("settingHttpsOnly").checked = Boolean(values.httpsOnlyMode);
     document.getElementById("settingSafeBrowsing").checked = values.safeBrowsingEnabled !== false;
-    document.getElementById("settingAiBackendUrl").value = values.aiBackendUrl || "http://localhost:9000";
+    document.getElementById("settingAiBackendUrl").value = values.aiBackendUrl || "http://127.0.0.1:9000";
     document.getElementById("settingAiAuthToken").value = values.aiAuthToken || "";
 
     dialog.showModal();
@@ -2331,6 +2831,16 @@
 
     if (tool === "private") {
       await openTab(null, { isPrivate: true });
+      return;
+    }
+
+    if (tool === "capture") {
+      window.captureOcrController?.togglePanel?.();
+      return;
+    }
+
+    if (tool === "find") {
+      window.toggleFindInPageBar?.();
       return;
     }
 
@@ -2642,14 +3152,16 @@
         const meal = form.dataset.mealForm;
         const dateKey = formatDateKey(new Date());
         const protein = Number(formData.get("protein"));
-        const plan = getFoodPlan(dateKey);
-        plan[meal] = {
-          foods: String(formData.get("foods") || "").trim(),
-          protein: Number.isFinite(protein)
-            ? Math.max(0, Math.min(300, Math.round(protein)))
-            : 0,
+        store.foodPlans[dateKey] = {
+          ...store.foodPlans[dateKey],
+          [meal]: {
+            foods: String(formData.get("foods") || "").trim(),
+            protein: Number.isFinite(protein)
+              ? Math.max(0, Math.min(300, Math.round(protein)))
+              : 0,
+            isSaved: true,
+          },
         };
-        store.foodPlans[dateKey] = plan;
         const saved = save(keys.foodPlans, store.foodPlans);
         document.getElementById("foodStatus").textContent = saved
           ? "Meal plan saved on this device."
@@ -2657,28 +3169,85 @@
         renderFoodPage();
       });
     });
-
     document.getElementById("produceForm").addEventListener("submit", (event) => {
       event.preventDefault();
       const form = event.currentTarget;
       const formData = new FormData(form);
       const name = String(formData.get("name") || "").trim();
       if (!name) return;
+      const unit = String(formData.get("unit"));
+      const quantity = normalizeFoodQuantity(formData.get("quantity"), unit);
+      if (!quantity) {
+        document.getElementById("foodStatus").textContent =
+          "Enter a quantity greater than zero.";
+        document.getElementById("produceQuantity").focus();
+        return;
+      }
       store.produce.push({
         id: crypto.randomUUID(),
         name,
         type: String(formData.get("type")),
+        quantity,
+        unit,
       });
       const saved = save(keys.produce, store.produce);
       document.getElementById("foodStatus").textContent = saved
         ? "Produce list saved on this device."
         : "Produce list could not be saved. Check available device storage.";
       form.reset();
+      updateProduceQuantityConstraints();
       renderProduce();
       document.getElementById("produceName").focus();
     });
 
+    document.getElementById("produceName").addEventListener("input", updateProduceEntryDefaults);
+    document.getElementById("produceType").addEventListener("change", updateProduceEntryDefaults);
+    document.getElementById("produceUnit").addEventListener("change", updateProduceQuantityConstraints);
+
     document.querySelector(".food-page").addEventListener("click", (event) => {
+      const availableFoodButton = event.target.closest("[data-add-available-food]");
+      if (availableFoodButton) {
+        const item = availableFoodItems.find(
+          (food) => food.id === availableFoodButton.dataset.addAvailableFood,
+        );
+        if (!item) {
+          document.getElementById("foodStatus").textContent =
+            "That food item is no longer available. Reload the page and try again.";
+          return;
+        }
+        const existing = store.produce.find(
+            (produce) =>
+              produce.type === item.type &&
+              produce.name.toLocaleLowerCase() === item.name.toLocaleLowerCase() &&
+              produce.unit === item.unit,
+        );
+        if (existing) {
+          existing.quantity =
+            normalizeFoodQuantity(
+              existing.quantity + item.defaultQuantity,
+              item.unit,
+            ) || existing.quantity;
+        } else {
+          store.produce.push({
+            id: crypto.randomUUID(),
+            name: item.name,
+            type: item.type,
+            quantity: item.defaultQuantity,
+            unit: item.unit,
+          });
+        }
+        const saved = save(keys.produce, store.produce);
+        document.getElementById("foodStatus").textContent = saved
+          ? `${item.name}: ${formatFoodQuantity(
+              existing
+                ? existing.quantity
+                : item.defaultQuantity,
+            )} ${item.unit} in your local list.`
+          : `${item.name} could not be saved. Check available device storage.`;
+        renderProduce();
+        return;
+      }
+
       const removeButton = event.target.closest("[data-remove-produce]");
       if (!removeButton) return;
       store.produce = store.produce.filter(
@@ -2750,6 +3319,32 @@
       document.getElementById("browserSettingsDialog")?.close();
     });
 
+    document.getElementById("printPageBtn")?.addEventListener("click", () => {
+      document.getElementById("browserSettingsDialog")?.close();
+      window.browserAPI?.printPage?.();
+    });
+
+    document.getElementById("savePdfBtn")?.addEventListener("click", async () => {
+      document.getElementById("browserSettingsDialog")?.close();
+      await window.browserAPI?.saveAsPdf?.();
+    });
+
+    document.getElementById("openDevToolsBtn")?.addEventListener("click", () => {
+      document.getElementById("browserSettingsDialog")?.close();
+      window.browserAPI?.toggleDevTools?.();
+    });
+
+    document.getElementById("clearBrowsingDataBtn")?.addEventListener("click", async () => {
+      if (window.jarvisCore?.history) {
+        await window.jarvisCore.history.clear();
+      }
+      store.history = [];
+      save(keys.history, store.history);
+      await window.browserAPI?.clearBrowsingData?.();
+      renderHome();
+      document.getElementById("browserSettingsDialog")?.close();
+    });
+
     document.getElementById("browserSettingsForm")?.addEventListener("submit", async (event) => {
       event.preventDefault();
       const settingsMgr = window.jarvisCore?.settings;
@@ -2762,7 +3357,7 @@
         blockPopups: document.getElementById("settingBlockPopups").checked,
         httpsOnlyMode: document.getElementById("settingHttpsOnly").checked,
         safeBrowsingEnabled: document.getElementById("settingSafeBrowsing").checked,
-        aiBackendUrl: document.getElementById("settingAiBackendUrl").value.trim() || "http://localhost:9000",
+        aiBackendUrl: document.getElementById("settingAiBackendUrl").value.trim() || "http://127.0.0.1:9000",
         aiAuthToken: document.getElementById("settingAiAuthToken").value,
       };
       if (settingsMgr) {

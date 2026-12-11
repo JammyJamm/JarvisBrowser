@@ -1,0 +1,15 @@
+export const DEFAULT_AVAILABLE_FOODS = Object.freeze([
+  { id: "apples", name: "Apples", type: "fruit", emoji: "🍎", unit: "count", defaultQuantity: 1 },
+  { id: "bananas", name: "Bananas", type: "fruit", emoji: "🍌", unit: "count", defaultQuantity: 1 },
+  { id: "oranges", name: "Oranges", type: "fruit", emoji: "🍊", unit: "count", defaultQuantity: 1 },
+  { id: "strawberries", name: "Strawberries", type: "fruit", emoji: "🍓", unit: "kg", defaultQuantity: 0.5 },
+  { id: "mangoes", name: "Mangoes", type: "fruit", emoji: "🥭", unit: "count", defaultQuantity: 1 },
+  { id: "carrots", name: "Carrots", type: "vegetable", emoji: "🥕", unit: "kg", defaultQuantity: 0.5 },
+  { id: "spinach", name: "Spinach", type: "vegetable", emoji: "🥬", unit: "kg", defaultQuantity: 0.25 },
+  { id: "tomatoes", name: "Tomatoes", type: "vegetable", emoji: "🍅", unit: "kg", defaultQuantity: 0.5 },
+  { id: "broccoli", name: "Broccoli", type: "vegetable", emoji: "🥦", unit: "count", defaultQuantity: 1 },
+  { id: "cucumbers", name: "Cucumbers", type: "vegetable", emoji: "🥒", unit: "count", defaultQuantity: 1 },
+  { id: "curd", name: "Curd", type: "other", emoji: "🥛", unit: "kg", defaultQuantity: 0.5 },
+  { id: "eggs", name: "Eggs", type: "other", emoji: "🥚", unit: "count", defaultQuantity: 6 },
+  { id: "paneer", name: "Paneer", type: "other", emoji: "🧀", unit: "kg", defaultQuantity: 0.25 },
+]);

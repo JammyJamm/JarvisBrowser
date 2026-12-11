@@ -55,7 +55,8 @@ public class JarvisBrowserEnginePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigatio
         CAPPluginMethod(name: "executeScript", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "applySettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelDownload", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "openDownload", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "openDownload", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "captureSnapshot", returnType: CAPPluginReturnPromise)
     ]
 
     private var tabs: [String: JarvisTabRecord] = [:]
@@ -389,6 +390,41 @@ public class JarvisBrowserEnginePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigatio
             let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
             vc.present(activity, animated: true)
             call.resolve(["success": true])
+        }
+    }
+
+    @objc func captureSnapshot(_ call: CAPPluginCall) {
+        let quality = CGFloat(min(0.95, max(0.3, (call.getDouble("quality") ?? 80.0) / 100.0)))
+        let maxWidth = CGFloat(max(320, call.getInt("maxWidth") ?? 1200))
+        DispatchQueue.main.async { [weak self] in
+            guard let id = self?.activeTabId, let rec = self?.tabs[id] else {
+                call.reject("No active tab available for capture.")
+                return
+            }
+            let config = WKSnapshotConfiguration()
+            config.afterScreenUpdates = true
+            if rec.webView.bounds.width > maxWidth && rec.webView.bounds.width > 0 {
+                config.snapshotWidth = NSNumber(value: Double(maxWidth))
+            }
+            rec.webView.takeSnapshot(with: config) { image, error in
+                if let error = error {
+                    call.reject("Snapshot failed: \(error.localizedDescription)")
+                    return
+                }
+                guard let img = image, let data = img.jpegData(compressionQuality: quality) else {
+                    call.reject("Unable to encode webpage snapshot.")
+                    return
+                }
+                let base64 = data.base64EncodedString()
+                call.resolve([
+                    "success": true,
+                    "width": Int(img.size.width * img.scale),
+                    "height": Int(img.size.height * img.scale),
+                    "mimeType": "image/jpeg",
+                    "fileSize": data.count,
+                    "dataUrl": "data:image/jpeg;base64,\(base64)"
+                ])
+            }
         }
     }
 

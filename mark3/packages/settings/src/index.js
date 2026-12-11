@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   safeBrowsingEnabled: true,
   httpsOnlyMode: false,
   clearPrivateDataOnClose: true,
-  aiBackendUrl: "http://localhost:9000",
+  aiBackendUrl: "http://127.0.0.1:9000",
   aiAuthToken: "",
   webBundleManifestUrl:
     "https://github.com/JammyJamm/JarvisBrowser/releases/download/web-latest/web-bundle-manifest.json",
