@@ -41,7 +41,7 @@ import {
 const OLLAMA_ENDPOINT =
   process.env.OLLAMA_ENDPOINT || "http://127.0.0.1:11434/api/generate";
 
-const AI_MODEL = process.env.AI_MODEL || "qwen3:8b";
+const AI_MODEL = process.env.AI_MODEL || "qwen3.5:4b";
 const MAX_TOKENS = Number(process.env.AI_MAX_TOKENS || 256);
 
 function createChatError(error, operation = "Chat") {
@@ -279,7 +279,7 @@ JSON:`;
 // {
 //   success: true,
 //   reply: "Hello! How can I help you?",
-//   model: "qwen3:8b"
+//   model: "qwen3.5:4b"
 // }
 //
 //==========================================================

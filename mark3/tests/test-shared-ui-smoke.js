@@ -72,7 +72,43 @@ async function runSmokeTest() {
     await page.click('.nav-link[data-page="food"]');
     await page.waitForSelector("#foodPage:not([hidden])");
     assert.strictEqual(await page.locator(".food-hero").count(), 0);
-    assert.strictEqual(await page.locator(".food-category-nav a").count(), 3);
+    assert.strictEqual(await page.locator(".food-category-nav a").count(), 2);
+    assert.strictEqual(await page.locator("#foodProteinPanel").count(), 0);
+    assert.strictEqual(await page.getByRole("heading", { name: "Protein by meal" }).count(), 0);
+    assert.strictEqual(await page.locator("#foodTodayPlanSection").count(), 1);
+    assert.strictEqual(await page.locator("#todayDinnerChoices").count(), 0);
+    assert.strictEqual(await page.locator("#foodTodayPlanSection .food-meal-date").count(), 0);
+    assert.strictEqual(await page.locator("#foodTodayDateLabel").count(), 0);
+    assert.deepStrictEqual(
+      await page.locator(".food-today-recipe-list").evaluateAll((lists) =>
+        lists.map((list) => ({
+          count: list.querySelectorAll("[data-today-meal-choice]").length,
+          overflowX: getComputedStyle(list).overflowX,
+          flexWrap: getComputedStyle(list).flexWrap,
+        })),
+      ),
+      [
+        { count: 7, overflowX: "auto", flexWrap: "nowrap" },
+        { count: 7, overflowX: "auto", flexWrap: "nowrap" },
+      ],
+    );
+    assert.deepStrictEqual(
+      await page.locator(".food-today-recipe-list").evaluateAll((lists) =>
+        lists.map((list) => list.scrollWidth > list.clientWidth),
+      ),
+      [true, true],
+    );
+    assert.strictEqual(
+      await page.evaluate(() => {
+        const todaySection = document.getElementById("foodTodayPlanSection");
+        const categoryNav = document.querySelector(".food-category-nav");
+        return Boolean(
+          todaySection.compareDocumentPosition(categoryNav) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      }),
+      true,
+    );
     await page.waitForFunction(
       () => document.querySelectorAll("#foodAvailableOther .available-food-option").length === 3,
     );
@@ -91,17 +127,29 @@ async function runSmokeTest() {
     const todayDinnerProtein = await todayDinnerRecipe.getAttribute(
       "data-protein-grams",
     );
+    const todaySnackRecipe = page.locator(
+      "#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-accordion[data-meal='snack']",
+    );
+    const todaySnackProtein = await todaySnackRecipe.getAttribute(
+      "data-protein-grams",
+    );
     assert.ok(Number(todayRecipeProtein) > 0);
+    assert.ok(Number(todaySnackProtein) > 0);
     assert.ok(Number(todayDinnerProtein) > 0);
     assert.strictEqual(await page.locator("[data-meal-form]").count(), 0);
     assert.strictEqual(await page.locator("#breakfastFoods, #dinnerFoods").count(), 0);
-    assert.strictEqual(await page.textContent("#breakfastChartProtein"), todayRecipeProtein);
-    assert.strictEqual(await page.textContent("#dinnerChartProtein"), todayDinnerProtein);
     assert.strictEqual(
-      await page.getAttribute("#proteinPieChart", "data-total"),
-      String(Number(todayRecipeProtein) + Number(todayDinnerProtein)),
+      await page.getAttribute("#todayProteinPieChart", "data-total"),
+      String(Number(todayRecipeProtein) + Number(todaySnackProtein) + Number(todayDinnerProtein)),
     );
-    assert.match(await page.getAttribute("#proteinPieChart", "style"), /--food-protein-breakfast/);
+    assert.match(await page.getAttribute("#todayProteinPieChart", "style"), /--food-protein-breakfast/);
+    assert.match(await page.getAttribute("#todayProteinPieChart", "style"), /--food-protein-snack/);
+    assert.strictEqual(
+      await page.textContent("#todayProteinBreakfast"),
+      todayRecipeProtein,
+    );
+    assert.strictEqual(await page.textContent("#todayProteinSnack"), todaySnackProtein);
+    assert.strictEqual(await page.textContent("#todayProteinDinner"), todayDinnerProtein);
 
     await page.click('[data-add-available-food="bananas"]');
     assert.match(await page.textContent("#availableFruits"), /Bananas/);
@@ -141,7 +189,7 @@ async function runSmokeTest() {
     );
     assert.strictEqual(
       await page.locator("#breakfastWeekPlan .food-recipe-accordion").count(),
-      14,
+      21,
     );
     assert.match(await page.locator("#breakfastFoodPlan > summary").innerText(), /Food plan/);
     assert.deepStrictEqual(
@@ -157,7 +205,7 @@ async function runSmokeTest() {
         .evaluateAll((days) =>
           days.map((day) => Number(day.dataset.proteinGrams)),
         ),
-      [28, 32, 25, 36, 28, 32, 41],
+      [32, 42, 30, 43, 33, 42, 49],
     );
     assert.deepStrictEqual(
       await page
@@ -171,6 +219,20 @@ async function runSmokeTest() {
         "Apple & Strawberry Curd Bowl",
         "Broccoli & Egg Breakfast Skillet",
         "Carrot Paneer Breakfast Hash",
+      ],
+    );
+    assert.deepStrictEqual(
+      await page
+        .locator("#breakfastWeekPlan .food-recipe-accordion[data-meal='snack'] .food-recipe-heading strong")
+        .allTextContents(),
+      [
+        "Apple & Curd Mini Bowl",
+        "Strawberry Paneer Bites",
+        "Banana & Curd Snack Cup",
+        "Egg & Tomato Snack Cup",
+        "Mango Curd Snack Bowl",
+        "Carrot Paneer Snack Sticks",
+        "Broccoli Egg Bites",
       ],
     );
     assert.deepStrictEqual(
@@ -220,6 +282,14 @@ async function runSmokeTest() {
         ),
       [21, 18, 18, 16, 22, 16, 20],
     );
+    assert.deepStrictEqual(
+      await page
+        .locator("#breakfastWeekPlan .food-recipe-accordion[data-meal='snack']")
+        .evaluateAll((meals) =>
+          meals.map((meal) => Number(meal.dataset.proteinGrams)),
+        ),
+      [4, 10, 5, 7, 5, 10, 8],
+    );
     const mealProteinChipColors = await page
       .locator(
         "#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-meal-chip",
@@ -227,17 +297,18 @@ async function runSmokeTest() {
       .evaluateAll((chips) =>
         chips.map((chip) => getComputedStyle(chip).backgroundColor),
       );
-    assert.notStrictEqual(mealProteinChipColors[0], mealProteinChipColors[1]);
+    assert.strictEqual(new Set(mealProteinChipColors).size, 3);
     const todayMealChips = await page
       .locator("#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-meal-chip")
       .allTextContents();
     assert.match(todayMealChips[0], /^Breakfast · ~\d+ g p$/);
-    assert.match(todayMealChips[1], /^Dinner · ~\d+ g p$/);
+    assert.match(todayMealChips[1], /^Snack · ~\d+ g p$/);
+    assert.match(todayMealChips[2], /^Dinner · ~\d+ g p$/);
     assert.deepStrictEqual(
       await page
         .locator("#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-meal-icon")
         .evaluateAll((icons) => icons.map((icon) => icon.getAttribute("aria-label"))),
-      ["Breakfast", "Dinner"],
+      ["Breakfast", "Snack", "Dinner"],
     );
     assert.strictEqual(
       await page
@@ -250,7 +321,7 @@ async function runSmokeTest() {
     assert.match(await page.textContent("#breakfastWeekPlan"), /Carrot Paneer Breakfast Hash/);
     assert.match(await page.textContent("#breakfastWeekPlan"), /Paneer, Spinach & Tomato Skillet/);
     assert.match(await page.textContent("#breakfastWeekPlan"), /Paneer & Spinach Curd Bowl/);
-    assert.strictEqual(await page.locator("#breakfastWeekPlan .food-recipe-food-icon[role='img']").count(), 42);
+    assert.strictEqual(await page.locator("#breakfastWeekPlan .food-recipe-food-icon[role='img']").count(), 57);
     assert.strictEqual(await page.locator("#breakfastWeekPlan .food-recipe-accordion[open]").count(), 1);
     assert.strictEqual(await page.locator("#breakfastWeekPlan .food-recipe-chevron").count(), 0);
     assert.match(
@@ -277,10 +348,65 @@ async function runSmokeTest() {
     await firstDinnerMeal.locator("summary").click();
     assert.strictEqual(await firstDinnerMeal.evaluate((details) => details.open), true);
     assert.match(await firstDinnerMeal.textContent(), /How to cook/);
+    const firstSnackMeal = firstBreakfastPlan.locator(
+      ".food-recipe-accordion[data-meal='snack']",
+    );
+    await firstSnackMeal.locator("summary").click();
+    assert.strictEqual(await firstSnackMeal.evaluate((details) => details.open), true);
+    assert.match(await firstSnackMeal.textContent(), /How to cook/);
     await page.locator("#breakfastFoodPlan > summary").click();
     assert.strictEqual(await page.locator("#breakfastFoodPlan").evaluate((details) => details.open), false);
     await page.locator("#breakfastFoodPlan > summary").click();
     assert.strictEqual(await page.locator("#breakfastFoodPlan").evaluate((details) => details.open), true);
+
+    const currentSnackIndex = Number(
+      await page
+        .locator("#todaySnackChoices [aria-pressed='true']")
+        .getAttribute("data-recipe-index"),
+    );
+    const nextSnackIndex = (currentSnackIndex + 1) % 7;
+    const nextSnackChoice = page.locator(
+      `#todaySnackChoices [data-recipe-index="${nextSnackIndex}"]`,
+    );
+    const selectedSnackName = await nextSnackChoice
+      .locator(".food-today-recipe-name")
+      .textContent();
+    const selectedSnackProtein = await nextSnackChoice.getAttribute(
+      "data-protein-grams",
+    );
+    await nextSnackChoice.click();
+    assert.strictEqual(await nextSnackChoice.getAttribute("aria-pressed"), "true");
+    assert.strictEqual(
+      await page.locator("#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-accordion[data-meal='snack'] .food-recipe-heading strong").textContent(),
+      selectedSnackName,
+    );
+    assert.strictEqual(
+      await page.textContent("#todayProteinSnack"),
+      selectedSnackProtein,
+    );
+    assert.strictEqual(
+      await page.getAttribute("#todayProteinPieChart", "data-total"),
+      String(
+        Number(await page.textContent("#todayProteinBreakfast")) +
+          Number(selectedSnackProtein) +
+          Number(await page.textContent("#todayProteinDinner")),
+      ),
+    );
+    assert.match(await page.textContent("#foodStatus"), /Snack plan selected/);
+    const savedSnackPlan = await page.evaluate(() => {
+      const date = new Date();
+      const dateKey = [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, "0"),
+        String(date.getDate()).padStart(2, "0"),
+      ].join("-");
+      return JSON.parse(localStorage.getItem("jarvis.food.meals"))[dateKey].snack;
+    });
+    assert.deepStrictEqual(savedSnackPlan, {
+      foods: selectedSnackName,
+      protein: Number(selectedSnackProtein),
+      isSaved: true,
+    });
 
     await page.fill("#produceName", "Spinach");
     assert.strictEqual(await page.inputValue("#produceType"), "vegetable");

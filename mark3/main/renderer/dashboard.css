@@ -3100,6 +3100,7 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   --food-green: #174b35;
   --food-yellow: #f7e653;
   --food-protein-breakfast: #efc62f;
+  --food-protein-snack: #e88745;
   --food-protein-dinner: #4a9a52;
   --food-protein-track: #e8efdc;
   gap: clamp(16px, 2vw, 22px);
@@ -3109,7 +3110,7 @@ body.sidebar-collapsed .sidebar-toggle-icon {
 .food-category-nav {
   display: grid;
   flex: 0 0 auto;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -3194,22 +3195,196 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   letter-spacing: -0.5px;
 }
 
-.food-meal-date {
-  display: inline-flex;
+.food-today-protein-summary {
+  display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-surface);
-  color: var(--color-muted);
-  font-size: 11px;
+  gap: 9px;
+  min-height: 62px;
+  padding: 7px 10px 7px 8px;
+  border: 1px solid #e8ecd9;
+  border-radius: 15px;
+  background: rgb(255 255 255 / 88%);
 }
 
-.food-meal-date .feather-icon {
-  width: 13px;
-  height: 13px;
+.food-today-protein-pie {
+  position: relative;
+  display: grid;
+  flex: 0 0 46px;
+  width: 46px;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.food-today-protein-pie::after {
+  position: absolute;
+  display: grid;
+  width: 67%;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  color: #294d2c;
+  content: attr(data-total) "g";
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.food-today-protein-details {
+  display: grid;
+  gap: 2px;
+}
+
+.food-today-protein-label {
+  color: var(--color-muted);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.food-today-protein-breakdown {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #5e6958;
+  font-size: 8px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.food-today-protein-breakdown > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.food-today-protein-breakdown .food-legend-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.food-today-section {
+  gap: 12px;
+  padding: clamp(14px, 2vw, 20px);
+  border: 1px solid #e8ecd9;
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 100% 0, rgb(247 230 83 / 17%), transparent 32%),
+    linear-gradient(130deg, #fbfdf6, #fffdf6);
+  box-shadow: 0 8px 22px rgb(46 57 30 / 5%);
+}
+
+.food-today-choices {
+  display: grid;
+  gap: 13px;
+}
+
+.food-today-meal {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.food-today-meal-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #294d2c;
+}
+
+.food-today-meal-heading > span {
+  font-size: 15px;
+}
+
+.food-today-meal-heading h4 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.food-today-recipe-list {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
+}
+
+.food-today-recipe-option {
+  display: grid;
+  flex: 0 0 clamp(190px, 22vw, 244px);
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid #e7ebdf;
+  border-radius: 13px;
+  background: #fff;
+  text-align: left;
+  scroll-snap-align: start;
+  transition: border-color 140ms ease, transform 140ms ease, background 140ms ease;
+}
+
+.food-today-recipe-option[data-today-meal="breakfast"] {
+  --meal-option-accent: #d3b331;
+  --meal-option-soft: #fff8df;
+}
+
+.food-today-recipe-option[data-today-meal="snack"] {
+  --meal-option-accent: #d77a3c;
+  --meal-option-soft: #fff1e5;
+}
+
+.food-today-recipe-option[data-today-meal="dinner"] {
+  --meal-option-accent: #5b9650;
+  --meal-option-soft: #eff7e9;
+}
+
+.food-today-recipe-option:hover {
+  transform: translateY(-1px);
+  border-color: #b8ca9e;
+  box-shadow: 0 4px 11px rgb(36 57 28 / 7%);
+}
+
+.food-today-recipe-option[aria-pressed="true"] {
+  border-color: var(--meal-option-accent);
+  background: var(--meal-option-soft);
+  box-shadow: inset 0 0 0 1px var(--meal-option-accent);
+}
+
+.food-today-recipe-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--meal-option-soft);
+  font-size: 16px;
+}
+
+.food-today-recipe-name {
+  overflow: hidden;
+  color: #294d2c;
+  font-size: 10px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.food-today-recipe-protein {
+  padding: 5px 6px;
+  border-radius: 999px;
+  background: var(--meal-option-soft);
   color: var(--food-green);
+  font-size: 8px;
+  font-weight: 750;
+  white-space: nowrap;
 }
 
 .food-plan-accordion {
@@ -3309,13 +3484,6 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   border-top: 1px solid #e8eddc;
 }
 
-.food-plan-note {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
 .food-recipe-list {
   display: grid;
   gap: 8px;
@@ -3407,6 +3575,10 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   background: #e8f4df;
 }
 
+.food-recipe-accordion[data-meal="snack"] .food-recipe-meal-icon {
+  background: #fff0e4;
+}
+
 .food-recipe-heading {
   display: grid;
   min-width: 0;
@@ -3437,6 +3609,12 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   border-color: #d5e6ca;
   background: #f1f8eb;
   color: #456d35;
+}
+
+.food-recipe-accordion[data-meal="snack"] .food-recipe-meal-chip {
+  border-color: #f0d7c5;
+  background: #fff4eb;
+  color: #945328;
 }
 
 .food-recipe-food-icons {
@@ -3555,14 +3733,6 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   opacity: 0.8;
 }
 
-.food-content-grid {
-  display: grid;
-  flex: 0 0 auto;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 14px;
-}
-
-.food-protein-card,
 .food-produce-card {
   min-width: 0;
   padding: clamp(16px, 2vw, 22px);
@@ -3570,53 +3740,10 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   box-shadow: 0 7px 20px rgb(36 38 49 / 5%);
 }
 
-.food-protein-card {
-  position: relative;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at 100% 0, rgb(223 255 117 / 28%), transparent 28%),
-    var(--color-surface);
-}
-
 .food-produce-card {
   background:
     radial-gradient(circle at 100% 0, rgb(247 230 83 / 20%), transparent 30%),
     var(--color-surface);
-}
-
-.food-protein-card > * {
-  position: relative;
-}
-
-.food-protein-heading {
-  align-items: flex-start;
-}
-
-.food-protein-heading > div {
-  display: grid;
-  justify-items: start;
-  gap: 5px;
-}
-
-.food-protein-heading h3 {
-  margin: 0;
-  font-size: 19px;
-  letter-spacing: -0.5px;
-}
-
-.food-protein-kicker {
-  padding: 5px 8px;
-  border-radius: 999px;
-  background: #eff8d7;
-  color: #426d27;
-  font-size: 8px;
-  letter-spacing: 0.8px;
-}
-
-.food-protein-caption {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 10px;
 }
 
 .food-produce-heading {
@@ -3648,17 +3775,6 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   margin: 0;
   color: var(--color-muted);
   font-size: 10px;
-}
-
-.food-panel-icon {
-  display: grid;
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  border-radius: 12px;
-  background: #f1f6e8;
-  font-size: 17px;
 }
 
 .food-item-count {
@@ -3811,101 +3927,6 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   white-space: nowrap;
 }
 
-.food-protein-chart-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: clamp(20px, 4vw, 46px);
-  min-height: 190px;
-  padding: 14px clamp(10px, 2vw, 18px);
-  border: 1px solid #edf1e4;
-  border-radius: 16px;
-  background: linear-gradient(118deg, #f5f9e9 0%, #fff8df 100%);
-}
-
-.food-protein-pie {
-  position: relative;
-  display: grid;
-  flex: 0 0 clamp(126px, 17vw, 168px);
-  width: clamp(126px, 17vw, 168px);
-  aspect-ratio: 1;
-  place-items: center;
-  border-radius: 50%;
-  filter: drop-shadow(0 7px 12px rgb(23 75 53 / 12%));
-}
-
-.food-protein-pie::before {
-  position: absolute;
-  z-index: 1;
-  left: 0;
-  top: calc(50% - 23px);
-  width: 100%;
-  color: #7a8a6c;
-  content: "TODAY";
-  font-size: 8px;
-  font-weight: 750;
-  letter-spacing: 1px;
-  text-align: center;
-}
-
-.food-protein-pie::after {
-  position: absolute;
-  display: grid;
-  width: 64%;
-  aspect-ratio: 1;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--color-surface);
-  color: var(--color-text);
-  content: attr(data-total) " g";
-  font-size: 20px;
-  font-weight: 680;
-  box-shadow: 0 1px 5px rgb(36 38 49 / 5%);
-  transform: translateY(8px);
-}
-
-.food-protein-legend {
-  display: grid;
-  gap: 14px;
-  min-width: min(138px, 45%);
-}
-
-.food-protein-legend > div {
-  display: grid;
-  grid-template-columns: 9px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-muted);
-  font-size: 11px;
-}
-
-.food-protein-legend > div:not(.food-protein-total) {
-  padding: 9px 10px;
-  border: 1px solid #edf1e5;
-  border-radius: 11px;
-  background: rgb(255 255 255 / 82%);
-}
-
-.food-protein-legend strong {
-  color: var(--color-text);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.food-protein-legend .food-protein-total {
-  grid-template-columns: minmax(0, 1fr) auto;
-  padding: 10px;
-  border-radius: 11px;
-  background: #eff8d7;
-  color: #426d27;
-  font-weight: 650;
-}
-
-.food-protein-legend .food-protein-total strong {
-  color: #174b35;
-  font-size: 13px;
-}
-
 .food-legend-dot {
   width: 8px;
   height: 8px;
@@ -3918,6 +3939,10 @@ body.sidebar-collapsed .sidebar-toggle-icon {
 
 .dinner-dot {
   background: var(--food-protein-dinner);
+}
+
+.snack-dot {
+  background: var(--food-protein-snack);
 }
 
 .food-produce-card {
@@ -4101,21 +4126,8 @@ body.sidebar-collapsed .sidebar-toggle-icon {
   margin: -10px 0 0;
 }
 
-.food-protein-card .chart-footnote,
 .food-produce-card .chart-footnote {
   margin-top: 0;
-}
-
-@media (max-width: 980px) {
-  .food-content-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 760px) {
-  .food-protein-chart-wrap {
-    justify-content: space-evenly;
-  }
 }
 
 @media (max-width: 520px) {
@@ -4138,22 +4150,6 @@ body.sidebar-collapsed .sidebar-toggle-icon {
     gap: 4px;
   }
 
-  .food-meal-date {
-    align-self: flex-start;
-  }
-
-  .food-protein-chart-wrap {
-    gap: 14px;
-  }
-
-  .food-protein-pie {
-    flex-basis: 118px;
-    width: 118px;
-  }
-
-  .food-protein-legend {
-    min-width: 115px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

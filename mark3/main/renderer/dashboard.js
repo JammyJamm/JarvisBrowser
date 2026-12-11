@@ -185,8 +185,69 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     },
   ];
 
+  const SAMPLE_SNACK_RECIPES = [
+    {
+      name: "Apple & Curd Mini Bowl",
+      ingredients: [
+        { name: "Apples", amount: "1 medium", proteinGrams: 0.5 },
+        { name: "Curd", amount: "100 g", proteinGrams: 3.5 },
+        { name: "Strawberries", amount: "50 g", proteinGrams: 0.3 },
+      ],
+      steps: ["Dice the apple and slice the strawberries.", "Serve the fruit with curd in a small bowl."],
+    },
+    {
+      name: "Strawberry Paneer Bites",
+      ingredients: [
+        { name: "Paneer", amount: "50 g", proteinGrams: 9.2 },
+        { name: "Strawberries", amount: "50 g", proteinGrams: 0.3 },
+      ],
+      steps: ["Cut paneer into bite-sized cubes.", "Serve with sliced strawberries."],
+    },
+    {
+      name: "Banana & Curd Snack Cup",
+      ingredients: [
+        { name: "Bananas", amount: "1 medium", proteinGrams: 1.3 },
+        { name: "Curd", amount: "100 g", proteinGrams: 3.5 },
+      ],
+      steps: ["Slice the banana.", "Top a small bowl of curd with banana."],
+    },
+    {
+      name: "Egg & Tomato Snack Cup",
+      ingredients: [
+        { name: "Eggs", amount: "1", proteinGrams: 6.3 },
+        { name: "Tomatoes", amount: "50 g", proteinGrams: 0.5 },
+      ],
+      steps: ["Boil the egg until cooked through, then peel and quarter it.", "Serve with chopped tomato."],
+    },
+    {
+      name: "Mango Curd Snack Bowl",
+      ingredients: [
+        { name: "Mangoes", amount: "1 medium", proteinGrams: 1.4 },
+        { name: "Curd", amount: "100 g", proteinGrams: 3.5 },
+      ],
+      steps: ["Peel and dice the mango.", "Spoon curd into a bowl and add the mango."],
+    },
+    {
+      name: "Carrot Paneer Snack Sticks",
+      ingredients: [
+        { name: "Carrots", amount: "100 g", proteinGrams: 0.9 },
+        { name: "Paneer", amount: "50 g", proteinGrams: 9.2 },
+      ],
+      steps: ["Cut the carrot and paneer into sticks.", "Serve together as a quick snack."],
+    },
+    {
+      name: "Broccoli Egg Bites",
+      ingredients: [
+        { name: "Broccoli", amount: "50 g", proteinGrams: 1.4 },
+        { name: "Eggs", amount: "1", proteinGrams: 6.3 },
+      ],
+      steps: ["Steam or boil the broccoli until tender.", "Serve with a boiled egg cut into bites."],
+    },
+  ];
+
   const SAMPLE_MEAL_RECIPES = {
     breakfast: SAMPLE_BREAKFAST_RECIPES,
+    snack: SAMPLE_SNACK_RECIPES,
     dinner: SAMPLE_DINNER_RECIPES,
   };
 
@@ -1795,7 +1856,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
 
   function getFoodPlan(dateKey) {
     const saved = store.foodPlans[dateKey] || {};
-    return ["breakfast", "dinner"].reduce((plan, meal) => {
+    return ["breakfast", "snack", "dinner"].reduce((plan, meal) => {
       const savedMeal = saved[meal] || {};
       const protein = Number(savedMeal.protein);
       plan[meal] = {
@@ -1859,12 +1920,12 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const mealIcon = makeElement(
       "span",
       "food-recipe-meal-icon",
-      meal === "breakfast" ? "☀️" : "🌙",
+      meal === "breakfast" ? "☀️" : meal === "snack" ? "🍓" : "🌙",
     );
     mealIcon.setAttribute("role", "img");
     mealIcon.setAttribute(
       "aria-label",
-      meal === "breakfast" ? "Breakfast" : "Dinner",
+      meal === "breakfast" ? "Breakfast" : meal === "snack" ? "Snack" : "Dinner",
     );
     summary.append(
       mealIcon,
@@ -1872,7 +1933,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
       makeElement(
         "span",
         "food-recipe-meal-chip",
-        `${meal === "breakfast" ? "Breakfast" : "Dinner"} · ~${proteinGrams} g p`,
+        `${meal[0].toLocaleUpperCase()}${meal.slice(1)} · ~${proteinGrams} g p`,
       ),
     );
     card.append(summary);
@@ -1910,10 +1971,50 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     return card;
   }
 
-  function renderWeeklyMealPlan() {
+  function renderTodayMealChoices(plan) {
+    [
+      { meal: "breakfast", containerId: "todayBreakfastChoices" },
+      { meal: "snack", containerId: "todaySnackChoices" },
+    ].forEach(({ meal, containerId }) => {
+      const container = document.getElementById(containerId);
+      container.replaceChildren(
+        ...SAMPLE_MEAL_RECIPES[meal].map((recipe, index) => {
+          const button = makeElement("button", "food-today-recipe-option");
+          button.type = "button";
+          button.dataset.todayMealChoice = "";
+          button.dataset.todayMeal = meal;
+          button.dataset.recipeIndex = String(index);
+          button.dataset.proteinGrams = String(getRecipeProteinGrams(recipe));
+          button.setAttribute(
+            "aria-label",
+            `${recipe.name}, approximately ${getRecipeProteinGrams(recipe)} grams protein`,
+          );
+          button.setAttribute("aria-pressed", String(plan[meal].foods === recipe.name));
+          button.title = recipe.name;
+
+          const food = availableFoodItems.find(
+            (item) =>
+              item.name.toLocaleLowerCase() ===
+              recipe.ingredients[0].name.toLocaleLowerCase(),
+          );
+          button.append(
+            makeElement("span", "food-today-recipe-icon", food?.emoji || "🍴"),
+            makeElement("span", "food-today-recipe-name", recipe.name),
+            makeElement(
+              "span",
+              "food-today-recipe-protein",
+              `~${getRecipeProteinGrams(recipe)} g`,
+            ),
+          );
+          return button;
+        }),
+      );
+    });
+  }
+
+  function renderWeeklyMealPlan(plan) {
     const weekDates = getCurrentBreakfastWeek();
     const container = document.getElementById("breakfastWeekPlan");
-    const status = document.getElementById("breakfastWeekStatus");
     const today = formatDateKey(new Date());
     const formatDate = new Intl.DateTimeFormat(undefined, {
       weekday: "long",
@@ -1926,19 +2027,26 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     };
     document.getElementById("breakfastWeekRange").textContent =
       `${formatDate.format(toDate(weekDates[0]))} – ${formatDate.format(toDate(weekDates[6]))}`;
-    status.dataset.state = "sample";
-    status.textContent =
-      "✨ Breakfast and dinner are planned for each day. Protein is estimated from sample ingredient portions.";
     container.replaceChildren(
       ...weekDates.map((date, index) => {
-        const breakfastProtein = getRecipeProteinGrams(
-          SAMPLE_BREAKFAST_RECIPES[index],
+        const dayRecipes = {};
+        ["breakfast", "snack", "dinner"].forEach((meal) => {
+          const sampleRecipe = SAMPLE_MEAL_RECIPES[meal][index];
+          dayRecipes[meal] =
+            date === today
+              ? SAMPLE_MEAL_RECIPES[meal].find(
+                  (recipe) => recipe.name === plan[meal].foods,
+                ) || sampleRecipe
+              : sampleRecipe;
+        });
+        const mealProtein = ["breakfast", "snack", "dinner"].reduce(
+          (total, meal) => total + getRecipeProteinGrams(dayRecipes[meal]),
+          0,
         );
-        const dinnerProtein = getRecipeProteinGrams(SAMPLE_DINNER_RECIPES[index]);
         const card = makeElement("section", "food-day-plan");
         card.dataset.date = date;
         card.dataset.today = String(date === today);
-        card.dataset.proteinGrams = String(breakfastProtein + dinnerProtein);
+        card.dataset.proteinGrams = String(mealProtein);
 
         const dayHeader = makeElement("div", "food-day-header");
         dayHeader.append(
@@ -1946,19 +2054,19 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
           makeElement(
             "span",
             "food-day-protein-badge",
-            `${breakfastProtein + dinnerProtein} g total`,
+            `${mealProtein} g total`,
           ),
         );
         card.append(dayHeader);
 
         const mealPlans = makeElement("div", "food-day-meals");
-        ["breakfast", "dinner"].forEach((meal) => {
+        ["breakfast", "snack", "dinner"].forEach((meal) => {
           mealPlans.append(
             createMealRecipeAccordion(
               date,
               date === today,
               meal,
-              SAMPLE_MEAL_RECIPES[meal][index],
+              dayRecipes[meal],
             ),
           );
         });
@@ -1973,7 +2081,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const dateKey = formatDateKey(today);
     const plan = getFoodPlan(dateKey);
     const todayWeekIndex = getCurrentBreakfastWeek().indexOf(dateKey);
-    ["breakfast", "dinner"].forEach((meal) => {
+    ["breakfast", "snack", "dinner"].forEach((meal) => {
       const sampleRecipe = SAMPLE_MEAL_RECIPES[meal][todayWeekIndex];
       const savedMeal = store.foodPlans[dateKey]?.[meal];
       const hasSavedMeal =
@@ -1986,38 +2094,35 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
         plan[meal].protein = getRecipeProteinGrams(sampleRecipe);
       }
     });
-    const formattedDate = new Intl.DateTimeFormat(undefined, {
-        weekday: "long",
-        month: "long",
-        day: "numeric",
-      }).format(today);
-    document.getElementById("foodTodayDateLabel").textContent = formattedDate;
-    renderWeeklyMealPlan();
-
-    ["breakfast", "dinner"].forEach((meal) => {
-      document.getElementById(`${meal}ChartProtein`).textContent =
-        String(plan[meal].protein);
-    });
+    renderTodayMealChoices(plan);
+    renderWeeklyMealPlan(plan);
 
     const breakfastProtein = plan.breakfast.protein;
+    const snackProtein = plan.snack.protein;
     const dinnerProtein = plan.dinner.protein;
-    const totalProtein = breakfastProtein + dinnerProtein;
-    const breakfastPercent = totalProtein
+    const totalProtein = breakfastProtein + snackProtein + dinnerProtein;
+    const breakfastEndPercent = totalProtein
       ? (breakfastProtein / totalProtein) * 100
       : 0;
-    const chart = document.getElementById("proteinPieChart");
-    chart.style.background = totalProtein
-      ? `conic-gradient(var(--food-protein-breakfast) 0% ${breakfastPercent}%, var(--food-protein-dinner) ${breakfastPercent}% 100%)`
+    const snackEndPercent = totalProtein
+      ? ((breakfastProtein + snackProtein) / totalProtein) * 100
+      : 0;
+    const chartBackground = totalProtein
+      ? `conic-gradient(var(--food-protein-breakfast) 0% ${breakfastEndPercent}%, var(--food-protein-snack) ${breakfastEndPercent}% ${snackEndPercent}%, var(--food-protein-dinner) ${snackEndPercent}% 100%)`
       : "conic-gradient(var(--food-protein-track) 0% 100%)";
-    chart.setAttribute(
-      "aria-label",
-      totalProtein
-        ? `Estimated protein: ${breakfastProtein} grams at breakfast and ${dinnerProtein} grams at dinner`
-        : "No protein planned yet",
-    );
-    chart.dataset.total = String(totalProtein);
-    document.getElementById("totalChartProtein").textContent =
-      String(totalProtein);
+    const chartLabel = totalProtein
+      ? `Estimated protein: ${breakfastProtein} grams at breakfast, ${snackProtein} grams at snack, and ${dinnerProtein} grams at dinner`
+      : "No protein planned yet";
+    const todayChart = document.getElementById("todayProteinPieChart");
+    todayChart.style.background = chartBackground;
+    todayChart.setAttribute("aria-label", chartLabel);
+    todayChart.dataset.total = String(totalProtein);
+    document.getElementById("todayProteinBreakfast").textContent =
+      String(breakfastProtein);
+    document.getElementById("todayProteinSnack").textContent =
+      String(snackProtein);
+    document.getElementById("todayProteinDinner").textContent =
+      String(dinnerProtein);
     renderProduce();
     void loadAvailableFoodCatalog();
   }
@@ -3181,6 +3286,46 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     document.getElementById("produceUnit").addEventListener("change", updateProduceQuantityConstraints);
 
     document.querySelector(".food-page").addEventListener("click", (event) => {
+      const recipeButton = event.target.closest("[data-today-meal-choice]");
+      if (recipeButton) {
+        const meal = recipeButton.dataset.todayMeal;
+        const recipeIndex = Number(recipeButton.dataset.recipeIndex);
+        const validMeal =
+          meal === "breakfast" || meal === "snack" || meal === "dinner";
+        const recipes = validMeal ? SAMPLE_MEAL_RECIPES[meal] : null;
+        const recipe =
+          Number.isInteger(recipeIndex) && recipes
+            ? recipes[recipeIndex]
+            : null;
+        if (!recipe) {
+          document.getElementById("foodStatus").textContent =
+            "That recipe is no longer available. Reload the page and try again.";
+          return;
+        }
+
+        const dateKey = formatDateKey(new Date());
+        const nextFoodPlans = {
+          ...store.foodPlans,
+          [dateKey]: {
+            ...(store.foodPlans[dateKey] || {}),
+            [meal]: {
+              foods: recipe.name,
+              protein: getRecipeProteinGrams(recipe),
+              isSaved: true,
+            },
+          },
+        };
+        const saved = save(keys.foodPlans, nextFoodPlans);
+        if (saved) {
+          store.foodPlans = nextFoodPlans;
+          renderFoodPage();
+        }
+        document.getElementById("foodStatus").textContent = saved
+          ? `${meal[0].toLocaleUpperCase()}${meal.slice(1)} plan selected for today.`
+          : "Your meal plan could not be saved. Check available device storage.";
+        return;
+      }
+
       const availableFoodButton = event.target.closest("[data-add-available-food]");
       if (availableFoodButton) {
         const item = availableFoodItems.find(

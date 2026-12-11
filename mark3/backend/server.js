@@ -44,7 +44,7 @@ if (API_TOKEN) {
 const HOST = process.env.HOST || "127.0.0.1";
 const PORT = Number(process.env.PORT || 9000);
 const CONFIG = {
-  model: process.env.AI_MODEL || "qwen3:8b",
+  model: process.env.AI_MODEL || "qwen3.5:4b",
   endpoint: process.env.OLLAMA_ENDPOINT || "http://127.0.0.1:11434/api/generate",
   debug: process.env.DEBUG === "true",
 };

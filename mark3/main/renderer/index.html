@@ -510,14 +510,39 @@
           </section>
 
           <section id="foodPage" class="app-page section-page food-page" data-page-view="food" hidden>
+            <section class="food-section food-today-section" id="foodTodayPlanSection" aria-labelledby="foodTodayTitle">
+              <div class="food-section-heading">
+                <div><p class="eyebrow">YOUR PICKS FOR TODAY</p><h3 id="foodTodayTitle">Today’s plan</h3></div>
+                <div class="food-today-protein-summary">
+                  <div id="todayProteinPieChart" class="food-today-protein-pie" role="img" aria-label="No protein planned yet" data-total="0"></div>
+                  <div class="food-today-protein-details">
+                    <span class="food-today-protein-label">Protein today</span>
+                    <div class="food-today-protein-breakdown" aria-label="Protein by planned meal">
+                      <span title="Breakfast"><i class="food-legend-dot breakfast-dot"></i>B <span id="todayProteinBreakfast">0</span></span>
+                      <span title="Snack"><i class="food-legend-dot snack-dot"></i>S <span id="todayProteinSnack">0</span></span>
+                      <span title="Dinner"><i class="food-legend-dot dinner-dot"></i>D <span id="todayProteinDinner">0</span></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="food-today-choices">
+                <section class="food-today-meal" data-meal="breakfast" aria-labelledby="todayBreakfastTitle">
+                  <div class="food-today-meal-heading"><span aria-hidden="true">☀️</span><h4 id="todayBreakfastTitle">Breakfast plan</h4></div>
+                  <div id="todayBreakfastChoices" class="food-today-recipe-list" role="group" aria-labelledby="todayBreakfastTitle"></div>
+                </section>
+                <section class="food-today-meal" data-meal="snack" aria-labelledby="todaySnackTitle">
+                  <div class="food-today-meal-heading"><span aria-hidden="true">🍓</span><h4 id="todaySnackTitle">Snack plan</h4></div>
+                  <div id="todaySnackChoices" class="food-today-recipe-list" role="group" aria-labelledby="todaySnackTitle"></div>
+                </section>
+              </div>
+            </section>
             <nav class="food-category-nav" aria-label="Food planner sections">
-              <a href="#foodMealsSection"><span class="food-category-emoji">🥗</span><span><strong>Meal planner</strong><small>Breakfast &amp; dinner</small></span><span class="feather-icon" data-feather="arrow-up-right" aria-hidden="true"></span></a>
-              <a href="#foodProteinPanel"><span class="food-category-emoji">💪</span><span><strong>Protein tracker</strong><small>Keep your plan in view</small></span><span class="feather-icon" data-feather="arrow-up-right" aria-hidden="true"></span></a>
+              <a href="#foodTodayPlanSection"><span class="food-category-emoji">🥗</span><span><strong>Meal planner</strong><small>Choose breakfast &amp; snack</small></span><span class="feather-icon" data-feather="arrow-up-right" aria-hidden="true"></span></a>
               <a href="#foodProducePanel"><span class="food-category-emoji">🥬</span><span><strong>Fresh at home</strong><small>Your grocery list</small></span><span class="feather-icon" data-feather="arrow-up-right" aria-hidden="true"></span></a>
             </nav>
 
             <section class="food-section" id="foodMealsSection">
-              <div class="food-section-heading"><div><p class="eyebrow">MAKE IT A GOOD ONE</p><h3>Plan your meals</h3></div><span class="food-meal-date"><span class="feather-icon" data-feather="calendar" aria-hidden="true"></span> <span id="foodTodayDateLabel"></span></span></div>
+              <div class="food-section-heading"><div><p class="eyebrow">PLAN AHEAD</p><h3>Weekly recipes</h3></div></div>
               <details id="breakfastFoodPlan" class="food-plan-accordion" open>
                 <summary class="food-plan-summary">
                   <span class="food-plan-summary-icon" aria-hidden="true">🍽️</span>
@@ -525,38 +550,15 @@
                     <strong>Food plan</strong>
                     <span id="breakfastWeekRange"></span>
                   </span>
-                  <span class="food-plan-summary-badge">7 days · 14 meals</span>
+                  <span class="food-plan-summary-badge">7 days · 21 meals</span>
                   <span class="food-plan-summary-chevron" aria-hidden="true"></span>
                 </summary>
                 <div class="food-plan-content">
-                  <p id="breakfastWeekStatus" class="food-plan-note" role="status" aria-live="polite">
-                    ✨ Sample breakfast and dinner recipes with approximate protein from ingredient portions.
-                  </p>
-                  <div id="breakfastWeekPlan" class="food-recipe-list" aria-label="Breakfast and dinner recipes for this week"></div>
+                  <div id="breakfastWeekPlan" class="food-recipe-list" aria-label="Breakfast, snack and dinner recipes for this week"></div>
                 </div>
               </details>
             </section>
-            <div class="food-content-grid">
-              <section id="foodProteinPanel" class="dashboard-card food-protein-card">
-                <div class="card-heading food-protein-heading">
-                  <div>
-                    <p class="eyebrow food-protein-kicker">SMALL STEPS, GOOD FUEL</p>
-                    <h3>Protein by meal</h3>
-                    <p class="food-protein-caption">Your daily fuel, broken down by meal.</p>
-                  </div>
-                  <span class="food-panel-icon">💪</span>
-                </div>
-                <div class="food-protein-chart-wrap">
-                  <div id="proteinPieChart" class="food-protein-pie" role="img" aria-label="No protein planned yet"></div>
-                  <div class="food-protein-legend">
-                    <div><span class="food-legend-dot breakfast-dot"></span><span>Breakfast</span><strong><span id="breakfastChartProtein">0</span> g</strong></div>
-                    <div><span class="food-legend-dot dinner-dot"></span><span>Dinner</span><strong><span id="dinnerChartProtein">0</span> g</strong></div>
-                    <div class="food-protein-total"><span>Planned total</span><strong><span id="totalChartProtein">0</span> g</strong></div>
-                  </div>
-                </div>
-                <p class="chart-footnote">Today’s breakfast and dinner use sample recipe estimates unless you save different values. Estimates are approximate planning aids, not nutrition advice.</p>
-              </section>
-              <section id="foodProducePanel" class="dashboard-card food-produce-card">
+            <section id="foodProducePanel" class="dashboard-card food-produce-card">
                 <div class="card-heading food-produce-heading">
                   <div>
                     <p class="eyebrow food-produce-kicker">USE WHAT’S IN SEASON</p>
@@ -614,8 +616,7 @@
                   <div id="availableOtherFoods" class="produce-list"></div>
                 </div>
                 <p class="chart-footnote">Your produce list is saved locally on this device.</p>
-              </section>
-            </div>
+            </section>
             <p id="foodStatus" class="food-status" role="status" aria-live="polite"></p>
           </section>
 
