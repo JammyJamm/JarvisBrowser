@@ -21,6 +21,16 @@
   function setStatus(message, state = "idle") {
     status.textContent = message;
     status.dataset.state = state;
+    window.dispatchEvent(
+      new CustomEvent("jarvis:agent-activity", {
+        detail: {
+          message,
+          state: state === "busy" ? "working" : state === "idle" ? "info" : state,
+          source: "Read-only Page Agent",
+          timestamp: Date.now(),
+        },
+      }),
+    );
   }
 
   function renderList(container, values, formatValue) {

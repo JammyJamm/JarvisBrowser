@@ -27,6 +27,7 @@ let win;
 let tabManager;
 let pageIntelService;
 let officeTimerServicePromise = null;
+let financeKadanServicePromise = null;
 let pageAgentModulePromise = null;
 let browserAgentModulePromise = null;
 let aiEngineModulePromise = null;
@@ -123,6 +124,16 @@ function getOfficeTimerService() {
     officeTimerServicePromise = import(serviceUrl);
   }
   return officeTimerServicePromise;
+}
+
+function getFinanceKadanService() {
+  if (!financeKadanServicePromise) {
+    const serviceUrl = require("url").pathToFileURL(
+      path.join(__dirname, "..", "database", "financeKadanService.js"),
+    ).href;
+    financeKadanServicePromise = import(serviceUrl);
+  }
+  return financeKadanServicePromise;
 }
 
 function getPageAgentModule() {
@@ -1167,6 +1178,30 @@ ipcMain.handle("office-timer:get-range", async (_, startDateStr, endDateStr) => 
 ipcMain.handle("office-timer:save-day", async (_, dateStr, payload) => {
   const svc = await getOfficeTimerService();
   return await svc.saveOfficeAttendance(dateStr, payload);
+});
+
+ipcMain.handle("finance-kadan:list", async (event) => {
+  assertDashboardIpcCaller(event);
+  const svc = await getFinanceKadanService();
+  return await svc.getFinanceKadans();
+});
+
+ipcMain.handle("finance-kadan:add", async (event, record) => {
+  assertDashboardIpcCaller(event);
+  const svc = await getFinanceKadanService();
+  return await svc.createFinanceKadan(record);
+});
+
+ipcMain.handle("finance-kadan:update", async (event, id, record) => {
+  assertDashboardIpcCaller(event);
+  const svc = await getFinanceKadanService();
+  return await svc.updateFinanceKadan(id, record);
+});
+
+ipcMain.handle("finance-kadan:delete", async (event, id) => {
+  assertDashboardIpcCaller(event);
+  const svc = await getFinanceKadanService();
+  return await svc.deleteFinanceKadan(id);
 });
 
 function assertDashboardIpcCaller(event) {

@@ -22,6 +22,7 @@
           <button class="nav-link active" type="button" data-page="dashboard" aria-current="page" aria-label="Overview" title="Overview"><span class="nav-icon feather-icon" data-feather="home" aria-hidden="true"></span><span>Overview</span></button>
           <button class="nav-link" type="button" data-page="browser" aria-label="Browser" title="Browser"><span class="nav-icon feather-icon" data-feather="globe" aria-hidden="true"></span><span>Browser</span></button>
           <button class="nav-link" type="button" data-page="agent" aria-label="Page agent" title="Page agent"><span class="nav-icon feather-icon" data-feather="search" aria-hidden="true"></span><span>Page agent</span></button>
+          <button class="nav-link" type="button" data-page="architecture" aria-label="Architecture" title="Architecture"><span class="nav-icon feather-icon" data-feather="git-branch" aria-hidden="true"></span><span>Architecture</span></button>
           <button class="nav-link" type="button" data-page="finance" aria-label="Finance" title="Finance"><span class="nav-icon feather-icon" data-feather="dollar-sign" aria-hidden="true"></span><span>Finance</span></button>
           <button class="nav-link" type="button" data-page="health" aria-label="Health" title="Health"><span class="nav-icon feather-icon" data-feather="heart" aria-hidden="true"></span><span>Health</span></button>
           <button class="nav-link" type="button" data-page="calendar" aria-label="Calendar" title="Calendar"><span class="nav-icon feather-icon" data-feather="calendar" aria-hidden="true"></span><span>Calendar</span></button>
@@ -412,8 +413,117 @@
             </section>
           </section>
 
+          <section id="architecturePage" class="app-page section-page architecture-page" data-page-view="architecture" hidden>
+            <div class="section-intro">
+              <div><p class="eyebrow">HOW JARVIS WORKS</p><h2>Architecture</h2><p class="muted">Follow a browser request from your prompt through planning, approval, execution, and the result.</p></div>
+              <div class="architecture-intro-actions"><span class="sample-badge">ONE ACTION PER APPROVAL</span><button class="primary-button" type="button" data-page="assistant"><span class="feather-icon" data-feather="zap" aria-hidden="true"></span> Open Ask Jarvis</button></div>
+            </div>
+
+            <div class="architecture-safety-note"><span class="feather-icon" data-feather="shield" aria-hidden="true"></span><p><strong>You stay in control.</strong> Jarvis proposes one browser action at a time. Nothing is executed until you approve it; asking for another action starts a new plan.</p></div>
+
+            <section class="dashboard-card architecture-diagram" aria-labelledby="architectureFlowTitle">
+              <div class="card-heading"><div><p class="eyebrow">BROWSER AGENT · MAIN FLOW</p><h3 id="architectureFlowTitle">From request to outcome</h3></div><span class="sample-note">Expand a node for details</span></div>
+              <div class="architecture-flow-scroll">
+                <ol class="architecture-flow">
+                  <li class="architecture-flow-step">
+                    <details class="architecture-node" open>
+                      <summary><span class="architecture-node-number">01</span><span class="architecture-node-copy"><small>YOU · ASK JARVIS</small><strong>Request &amp; context</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <div class="architecture-node-body">
+                        <p><strong>What happens</strong>Your request and the active browser page are collected. A snapshot includes page text and up to 40 visible controls; sensitive fields are excluded.</p>
+                        <p><strong>If the snapshot fails</strong>The failure is logged and planning continues without page details.</p>
+                      </div>
+                    </details>
+                  </li>
+                  <li class="architecture-flow-step">
+                    <details class="architecture-node">
+                      <summary><span class="architecture-node-number">02</span><span class="architecture-node-copy"><small>LOCAL BACKEND · OLLAMA</small><strong>Plan one action</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <div class="architecture-node-body">
+                        <p><strong>Where it calls</strong>The app sends the request to <code>/agent/plan</code> on the Jarvis backend (default <code>127.0.0.1:9000</code>). The backend asks Ollama (default <code>127.0.0.1:11434</code>) for one answer or action.</p>
+                        <p><strong>Safety check</strong>The plan is parsed and limited to supported actions: navigate, scroll, click a visible link/button, or type into a visible non-sensitive text field.</p>
+                        <p><strong>If planning fails</strong>The backend/model error is returned to the assistant. When page text is available, Jarvis may still give an offline extractive answer; browser actions remain unavailable.</p>
+                      </div>
+                    </details>
+                  </li>
+                  <li class="architecture-flow-step">
+                    <details class="architecture-node">
+                      <summary><span class="architecture-node-number">03</span><span class="architecture-node-copy"><small>YOU · REVIEW GATE</small><strong>Approve or cancel</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <div class="architecture-node-body">
+                        <p><strong>What you see</strong>The proposed action and its target are shown before anything changes in the browser.</p>
+                        <p><strong>Approve</strong>Only this displayed action is sent to execution.</p>
+                        <p><strong>Cancel</strong>No browser action is sent. An answer-only plan also skips execution.</p>
+                      </div>
+                    </details>
+                  </li>
+                  <li class="architecture-flow-step">
+                    <details class="architecture-node">
+                      <summary><span class="architecture-node-number">04</span><span class="architecture-node-copy"><small>APP · ELECTRON MAIN</small><strong>Execute safely</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <div class="architecture-node-body">
+                        <p><strong>Where it runs</strong>The approved action crosses the preload IPC bridge into Electron's main process and is applied to the active browser tab.</p>
+                        <p><strong>Checked again</strong>The active page URL, action type, and target are revalidated. If the page changed or a target is stale, execution stops.</p>
+                        <p><strong>Not allowed</strong>The agent does not submit forms, upload/download files, or interact with detected sensitive fields.</p>
+                      </div>
+                    </details>
+                  </li>
+                  <li class="architecture-flow-step">
+                    <details class="architecture-node">
+                      <summary><span class="architecture-node-number">05</span><span class="architecture-node-copy"><small>APP · ASSISTANT</small><strong>Show the outcome</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <div class="architecture-node-body">
+                        <p><strong>Success</strong>The assistant shows what happened and records the result in Jarvis Logs.</p>
+                        <p><strong>Failure</strong>The action error is shown in the conversation and logged. Jarvis does not retry or continue automatically.</p>
+                        <p><strong>Next step</strong>Review the page and send a new request to plan the next action.</p>
+                      </div>
+                    </details>
+                  </li>
+                </ol>
+              </div>
+              <p class="architecture-diagram-note"><span class="feather-icon" data-feather="info" aria-hidden="true"></span> Live milestones appear in Recent Activity below. Detailed action results remain available in <strong>Ask Jarvis → Jarvis Logs</strong>.</p>
+            </section>
+
+            <section class="dashboard-card architecture-activity-panel" aria-labelledby="architectureActivityTitle">
+              <div class="card-heading"><div><p class="eyebrow">LIVE + RECENT</p><h3 id="architectureActivityTitle">Agent activity</h3></div><button id="architectureClearActivity" class="subtle-button" type="button">Clear history</button></div>
+              <p class="architecture-activity-note">Status milestones from Ask Jarvis and the read-only Page Agent are saved locally. Prompt text and page contents are not copied into this activity list.</p>
+              <ol id="architectureActivityList" class="architecture-activity-list" role="log" aria-live="polite" aria-relevant="additions"></ol>
+            </section>
+
+            <section class="architecture-failures" aria-labelledby="architectureFailureTitle">
+              <div class="card-heading"><div><p class="eyebrow">IF SOMETHING GOES WRONG</p><h3 id="architectureFailureTitle">Stop, explain, recover</h3></div></div>
+              <div class="architecture-outcome-grid">
+                <article class="dashboard-card architecture-outcome">
+                  <span class="architecture-outcome-icon is-warning feather-icon" data-feather="cloud-off" aria-hidden="true"></span>
+                  <div><h4>Backend or model unavailable</h4><p>Jarvis shows the connection/model error. If extracted page text exists, it can answer from that text offline, but it cannot execute a browser action.</p></div>
+                </article>
+                <article class="dashboard-card architecture-outcome">
+                  <span class="architecture-outcome-icon feather-icon" data-feather="x-circle" aria-hidden="true"></span>
+                  <div><h4>Cancelled or answer-only</h4><p>Canceling a proposed action makes no browser change. If Jarvis only has an answer, there is no execution step.</p></div>
+                </article>
+                <article class="dashboard-card architecture-outcome">
+                  <span class="architecture-outcome-icon is-warning feather-icon" data-feather="refresh-cw" aria-hidden="true"></span>
+                  <div><h4>Page or target changed</h4><p>The main process checks the active URL and rechecks the control. A stale page, missing tab, or invalid target stops the action; ask again to get a fresh plan.</p></div>
+                </article>
+                <article class="dashboard-card architecture-outcome">
+                  <span class="architecture-outcome-icon feather-icon" data-feather="alert-triangle" aria-hidden="true"></span>
+                  <div><h4>Action execution failed</h4><p>The error is returned to the assistant, shown beside the proposed action, and added to Jarvis Logs. There is no silent retry.</p></div>
+                </article>
+              </div>
+            </section>
+
+            <section class="architecture-other-paths" aria-labelledby="architectureOtherTitle">
+              <div class="card-heading"><div><p class="eyebrow">RELATED PROJECT PATHS</p><h3 id="architectureOtherTitle">Not every agent mode controls the browser</h3></div></div>
+              <div class="architecture-path-grid">
+                <article class="dashboard-card architecture-path-card">
+                  <span class="architecture-path-icon feather-icon" data-feather="message-circle" aria-hidden="true"></span>
+                  <div><h4>Chat &amp; page Q&amp;A</h4><p>The backend's <code>/run</code> route calls the chat engine for text answers. It is separate from the approved browser-action flow; page answers can use an offline text-only fallback.</p></div>
+                </article>
+                <article class="dashboard-card architecture-path-card">
+                  <span class="architecture-path-icon feather-icon" data-feather="search" aria-hidden="true"></span>
+                  <div><h4>Read-only Page Agent</h4><p>A separate inspection path checks an exact allowed origin, opens an isolated Playwright context with JavaScript disabled, blocks other network requests, then returns page text, headings, links, screenshot, and blocked-request details. It never clicks or submits page controls.</p></div>
+                </article>
+              </div>
+            </section>
+          </section>
+
           <section id="financePage" class="app-page section-page" data-page-view="finance" hidden>
-            <div class="section-intro"><div><p class="eyebrow">YOUR MONEY, IN ONE PLACE</p><h2>Finance</h2><p class="muted">Track your budget, cash flow and investments. Your entries stay on this device.</p></div><span class="sample-badge">PRIVATE · STORED LOCALLY</span></div>
+            <div class="section-intro"><div><p class="eyebrow">YOUR MONEY, IN ONE PLACE</p><h2>Finance</h2><p class="muted">Track your budget, cash flow, investments and kadans.</p></div><span class="sample-badge">LOCAL + FIREBASE</span></div>
             <div class="stat-grid finance-stats">
               <article class="stat-card"><span class="stat-label">Tracked assets</span><strong id="financeTotalAssets">$0.00</strong><span class="stat-context">Cash, gold, silver, funds & stocks</span></article>
               <article class="stat-card"><span class="stat-label">Income this month</span><strong id="financeMonthlyIncome">$0.00</strong><span class="stat-context">From transactions you record</span></article>
@@ -429,6 +539,17 @@
                 <button class="primary-button" type="submit"><span class="feather-icon" data-feather="plus" aria-hidden="true"></span> Add asset</button>
               </form>
               <div id="financeAssetGroups" class="finance-asset-groups"></div>
+            </section>
+            <section class="dashboard-card finance-kadan-card">
+              <div class="card-heading"><div><p class="eyebrow">MONEY OWED</p><h3>Kadan</h3></div><span id="financeKadanTotal" class="finance-kadan-total">$0.00</span></div>
+              <form id="financeKadanForm" class="finance-entry-form">
+                <label class="form-field">Username<input name="username" type="text" maxlength="80" placeholder="Enter a username" autocomplete="off" required /></label>
+                <label class="form-field">Amount<input name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required /></label>
+                <button class="primary-button" type="submit">Add kadan</button>
+                <button id="financeKadanCancel" class="subtle-button" type="button" hidden>Cancel edit</button>
+              </form>
+              <p id="financeKadanStatus" class="finance-kadan-status" role="status" aria-live="polite">Kadans load from Firebase when you open Finance.</p>
+              <div id="financeKadanList" class="finance-kadan-list"></div>
             </section>
             <div class="finance-manager-grid">
               <section class="dashboard-card">

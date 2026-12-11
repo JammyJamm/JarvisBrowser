@@ -259,6 +259,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     "calendar",
     "food",
     "agent",
+    "architecture",
   ]);
 
   const load = (key, fallback) => {
@@ -781,6 +782,87 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
   const makeFinanceId = () =>
     `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
+  let financeKadansLoaded = false;
+  let financeKadansLoading = null;
+  let financeKadanSaving = false;
+  let editingFinanceKadanId = null;
+
+  function setFinanceKadanStatus(message, isError = false) {
+    const status = document.getElementById("financeKadanStatus");
+    status.textContent = message;
+    status.classList.toggle("is-error", isError);
+  }
+
+  function renderFinanceKadans() {
+    const list = document.getElementById("financeKadanList");
+    list.replaceChildren();
+    const total = store.financeKadans.reduce(
+      (sum, kadan) => sum + Number(kadan.amount),
+      0,
+    );
+    document.getElementById("financeKadanTotal").textContent =
+      formatFinanceAmount(total);
+
+    if (!store.financeKadans.length) {
+      showEmpty(list, "No kadans yet. Add a username and amount to get started.");
+      return;
+    }
+
+    [...store.financeKadans]
+      .sort((a, b) => a.username.localeCompare(b.username))
+      .forEach((kadan) => {
+        const row = makeElement("div", "finance-kadan-row");
+        const details = makeElement("span");
+        details.append(
+          makeElement("strong", "", kadan.username),
+          makeElement("small", "", formatFinanceAmount(kadan.amount)),
+        );
+        const actions = makeElement("div", "finance-kadan-actions");
+        const edit = makeElement("button", "finance-remove-button", "Edit");
+        edit.type = "button";
+        edit.dataset.financeKadanEdit = kadan.id;
+        edit.setAttribute("aria-label", `Edit ${kadan.username} kadan`);
+        const remove = makeElement("button", "finance-remove-button", "Delete");
+        remove.type = "button";
+        remove.dataset.financeKadanDelete = kadan.id;
+        remove.setAttribute("aria-label", `Delete ${kadan.username} kadan`);
+        actions.append(edit, remove);
+        row.append(details, actions);
+        list.append(row);
+      });
+  }
+
+  async function loadFinanceKadans() {
+    if (financeKadansLoaded || financeKadansLoading) return financeKadansLoading;
+    setFinanceKadanStatus("Loading kadans from Firebase...");
+    financeKadansLoading = window.financeKadanAPI.list()
+      .then((kadans) => {
+        store.financeKadans = kadans;
+        financeKadansLoaded = true;
+        renderFinanceKadans();
+        setFinanceKadanStatus("Synced with Firebase.");
+      })
+      .catch((error) => {
+        console.error("[Firebase] Unable to load finance kadans:", error);
+        setFinanceKadanStatus(
+          `Unable to load kadans: ${error.message || String(error)}`,
+          true,
+        );
+      })
+      .finally(() => {
+        financeKadansLoading = null;
+      });
+    return financeKadansLoading;
+  }
+
+  function resetFinanceKadanForm() {
+    const form = document.getElementById("financeKadanForm");
+    form.reset();
+    editingFinanceKadanId = null;
+    form.querySelector('[type="submit"]').textContent = "Add kadan";
+    document.getElementById("financeKadanCancel").hidden = true;
+  }
+
   function renderFinance() {
     const now = new Date();
     const monthKey = formatDateKey(now).slice(0, 7);
@@ -941,6 +1023,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
       });
     }
     initializeFeatherIcons(document.getElementById("financePage"));
+    renderFinanceKadans();
   }
 
   const store = {
@@ -961,6 +1044,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     financeAssets: load(keys.financeAssets, []),
     financeTransactions: load(keys.financeTransactions, []),
     financeBudgets: load(keys.financeBudgets, {}),
+    financeKadans: [],
   };
   let availableFoodItems = DEFAULT_AVAILABLE_FOODS;
   let foodCatalogLoading = false;
@@ -1848,7 +1932,10 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     }
 
     if (name === "dashboard") renderHome();
-    if (name === "finance") renderFinance();
+    if (name === "finance") {
+      renderFinance();
+      loadFinanceKadans();
+    }
     if (name === "calendar") renderCalendar();
     if (name === "food") renderFoodPage();
     requestAnimationFrame(resizeBrowserHost);
@@ -3130,6 +3217,96 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     });
     document.getElementById("financeTransactionForm").elements.date.value =
       formatDateKey(new Date());
+    document
+      .getElementById("financeKadanForm")
+      .addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const username = String(data.get("username") || "").trim();
+        const amount = Number(data.get("amount"));
+        if (!username || !Number.isFinite(amount) || amount <= 0) {
+          form.reportValidity();
+          return;
+        }
+        if (!financeKadansLoaded) await loadFinanceKadans();
+        if (!financeKadansLoaded) return;
+        if (financeKadanSaving) return;
+        financeKadanSaving = true;
+        setFinanceKadanStatus("Saving kadan to Firebase...");
+        try {
+          if (editingFinanceKadanId) {
+            await window.financeKadanAPI.update(editingFinanceKadanId, {
+              username,
+              amount,
+            });
+            store.financeKadans = store.financeKadans.map((kadan) =>
+              kadan.id === editingFinanceKadanId
+                ? { ...kadan, username, amount }
+                : kadan,
+            );
+          } else {
+            const id = await window.financeKadanAPI.add({ username, amount });
+            store.financeKadans.push({ id, username, amount });
+          }
+          renderFinanceKadans();
+          resetFinanceKadanForm();
+          setFinanceKadanStatus("Synced with Firebase.");
+        } catch (error) {
+          console.error("[Firebase] Unable to save finance kadan:", error);
+          setFinanceKadanStatus(
+            `Unable to save kadan: ${error.message || String(error)}`,
+            true,
+          );
+        } finally {
+          financeKadanSaving = false;
+        }
+      });
+    document.getElementById("financeKadanCancel").addEventListener("click", () => {
+      resetFinanceKadanForm();
+      setFinanceKadanStatus("Changes cancelled.");
+    });
+    document.getElementById("financeKadanList").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-finance-kadan-edit], [data-finance-kadan-delete]");
+      if (!button || financeKadanSaving) return;
+      const kadan = store.financeKadans.find(
+        (item) =>
+          item.id ===
+          (button.dataset.financeKadanEdit || button.dataset.financeKadanDelete),
+      );
+      if (!kadan) return;
+      if (button.dataset.financeKadanEdit) {
+        const form = document.getElementById("financeKadanForm");
+        form.elements.username.value = kadan.username;
+        form.elements.amount.value = kadan.amount;
+        editingFinanceKadanId = kadan.id;
+        form.querySelector('[type="submit"]').textContent = "Save changes";
+        document.getElementById("financeKadanCancel").hidden = false;
+        form.elements.username.focus();
+        setFinanceKadanStatus(`Editing ${kadan.username}.`);
+        return;
+      }
+      if (!window.confirm(`Delete the kadan for ${kadan.username}?`)) return;
+      financeKadanSaving = true;
+      setFinanceKadanStatus("Deleting kadan from Firebase...");
+      try {
+        await window.financeKadanAPI.delete(kadan.id);
+        store.financeKadans = store.financeKadans.filter(
+          (item) => item.id !== kadan.id,
+        );
+        renderFinanceKadans();
+        setFinanceKadanStatus("Synced with Firebase.");
+        if (editingFinanceKadanId === kadan.id) resetFinanceKadanForm();
+      } catch (error) {
+        console.error("[Firebase] Unable to delete finance kadan:", error);
+        setFinanceKadanStatus(
+          `Unable to delete kadan: ${error.message || String(error)}`,
+          true,
+        );
+      } finally {
+        financeKadanSaving = false;
+      }
+    });
     document
       .getElementById("financeAssetForm")
       .addEventListener("submit", (event) => {

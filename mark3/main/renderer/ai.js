@@ -36,6 +36,19 @@ import { buildOfflinePageAnalysis } from "@jarvis/page-intelligence";
   let activeAbortController = null;
   let conversationHistory = loadConversationHistory();
 
+  function recordArchitectureActivity(message, state = "info") {
+    window.dispatchEvent(
+      new CustomEvent("jarvis:agent-activity", {
+        detail: {
+          message,
+          state,
+          source: "Ask Jarvis",
+          timestamp: Date.now(),
+        },
+      }),
+    );
+  }
+
   function loadConversationHistory() {
     try {
       const saved = JSON.parse(localStorage.getItem(CONVERSATION_HISTORY_KEY) || "[]");
@@ -82,6 +95,7 @@ import { buildOfflinePageAnalysis } from "@jarvis/page-intelligence";
   }
 
   function setStatus(text, state = "ready") {
+    recordArchitectureActivity(text, state);
     const statusEl = document.getElementById("statusText");
     if (statusEl) {
       statusEl.innerText = text;
@@ -100,6 +114,9 @@ import { buildOfflinePageAnalysis } from "@jarvis/page-intelligence";
   }
 
   function logToPanel(message, details = null) {
+    recordArchitectureActivity(
+      /^Question submitted:/.test(message) ? "Request submitted" : message,
+    );
     const logs = document.getElementById("logs");
     if (logs) {
       const timeStr = new Date().toLocaleTimeString();

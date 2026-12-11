@@ -65,9 +65,94 @@ async function runSmokeTest() {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.addInitScript(() => {
+      const records = [];
+      window.financeKadanAPI = {
+        list: async () => records.map((record) => ({ ...record })),
+        add: async (record) => {
+          const id = "test-kadan-1";
+          records.push({ id, ...record });
+          return id;
+        },
+        update: async (id, record) => {
+          const index = records.findIndex((item) => item.id === id);
+          records[index] = { id, ...record };
+        },
+        delete: async (id) => {
+          const index = records.findIndex((item) => item.id === id);
+          records.splice(index, 1);
+        },
+      };
+    });
 
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => Boolean(window.jarvisCore && window.browserAPI));
+
+    await page.click('.nav-link[data-page="architecture"]');
+    await page.waitForSelector("#architecturePage:not([hidden])");
+    assert.strictEqual(await page.locator(".architecture-flow-step").count(), 5);
+    assert.strictEqual(await page.locator(".architecture-outcome").count(), 4);
+    assert.match(
+      await page.textContent("#architecturePage"),
+      /one browser action at a time/i,
+    );
+    await page.locator(".architecture-node").nth(1).locator("summary").click();
+    assert.strictEqual(
+      await page.locator(".architecture-node").nth(1).evaluate((node) => node.open),
+      true,
+    );
+    assert.match(await page.locator(".architecture-node").nth(1).textContent(), /\/agent\/plan/);
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new CustomEvent("jarvis:agent-activity", {
+          detail: {
+            message: "Browser action failed",
+            state: "error",
+            source: "Ask Jarvis",
+            timestamp: Date.now(),
+          },
+        }),
+      );
+    });
+    assert.match(await page.textContent("#architectureActivityList"), /Browser action failed/);
+    await page.click("#architectureClearActivity");
+    assert.match(await page.textContent("#architectureActivityList"), /activity will appear here/i);
+
+    await page.click('.nav-link[data-page="finance"]');
+    await page.waitForFunction(
+      () => document.getElementById("financeKadanStatus").textContent === "Synced with Firebase.",
+    );
+    await page.fill('#financeKadanForm input[name="username"]', "Asha");
+    await page.fill('#financeKadanForm input[name="amount"]', "100.25");
+    await page.click('#financeKadanForm button[type="submit"]');
+    await page.waitForFunction(
+      () => document.querySelector("#financeKadanList [data-finance-kadan-edit]"),
+    );
+    assert.strictEqual(
+      (await page.textContent("#financeKadanTotal")).replace(/[^\d.]/g, ""),
+      "100.25",
+    );
+
+    await page.click('[data-finance-kadan-edit="test-kadan-1"]');
+    await page.fill('#financeKadanForm input[name="amount"]', "125.50");
+    await page.click('#financeKadanForm button[type="submit"]');
+    await page.waitForFunction(
+      () => document.querySelector("#financeKadanList")?.textContent.includes("$125.50"),
+    );
+    assert.strictEqual(
+      (await page.textContent("#financeKadanTotal")).replace(/[^\d.]/g, ""),
+      "125.50",
+    );
+
+    await page.click('[data-finance-kadan-delete="test-kadan-1"]');
+    await page.waitForFunction(
+      () => document.querySelector("#financeKadanList [data-finance-kadan-delete]") === null,
+    );
+    assert.strictEqual(
+      (await page.textContent("#financeKadanTotal")).replace(/[^\d.]/g, ""),
+      "0.00",
+    );
 
     await page.click('.nav-link[data-page="food"]');
     await page.waitForSelector("#foodPage:not([hidden])");

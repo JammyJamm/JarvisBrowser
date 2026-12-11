@@ -107,6 +107,13 @@ contextBridge.exposeInMainWorld("officeTimerAPI", {
   onPowerEvent: createEventSubscriber("office-power-event"),
 });
 
+contextBridge.exposeInMainWorld("financeKadanAPI", {
+  list: () => ipcRenderer.invoke("finance-kadan:list"),
+  add: (record) => ipcRenderer.invoke("finance-kadan:add", record),
+  update: (id, record) => ipcRenderer.invoke("finance-kadan:update", id, record),
+  delete: (id) => ipcRenderer.invoke("finance-kadan:delete", id),
+});
+
 contextBridge.exposeInMainWorld("captureAPI", {
   captureFullPage: (options) => ipcRenderer.invoke("capture:full-page", options),
   extractPage: (options) => ipcRenderer.invoke("capture:extract-page", options),

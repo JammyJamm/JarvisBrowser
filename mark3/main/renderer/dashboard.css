@@ -1424,6 +1424,7 @@ body[data-theme="dark"] .quick-icon-dark {
 }
 
 .finance-assets-card,
+.finance-kadan-card,
 .finance-manager-grid > .dashboard-card {
   min-width: 0;
 }
@@ -1437,6 +1438,7 @@ body[data-theme="dark"] .quick-icon-dark {
 }
 
 .finance-entry-form .primary-button,
+.finance-entry-form .subtle-button,
 .finance-transaction-form > .primary-button {
   min-height: 40px;
   white-space: nowrap;
@@ -1619,6 +1621,69 @@ body[data-theme="dark"] .quick-icon-dark {
 
 .transaction-row .finance-remove-button {
   margin-left: 5px;
+}
+
+.finance-kadan-card {
+  display: grid;
+  gap: 14px;
+}
+
+.finance-kadan-total {
+  color: var(--color-primary);
+  font-size: 19px;
+  font-weight: 680;
+}
+
+.finance-kadan-card .finance-entry-form {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  margin: 0;
+}
+
+.finance-kadan-status {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.finance-kadan-status.is-error {
+  color: #bb4b4b;
+}
+
+.finance-kadan-list {
+  display: grid;
+  gap: 8px;
+}
+
+.finance-kadan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+}
+
+.finance-kadan-row > span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.finance-kadan-row strong {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+.finance-kadan-row small {
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.finance-kadan-actions {
+  display: flex;
+  gap: 4px;
 }
 
 .health-banner {
@@ -5199,4 +5264,364 @@ body[data-platform="capacitor"] .app-shell {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+
+.architecture-page {
+  --architecture-tint: color-mix(in srgb, var(--color-secondary) 10%, var(--color-surface));
+}
+
+.architecture-intro-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.architecture-intro-actions .primary-button {
+  min-height: 36px;
+}
+
+.architecture-safety-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 17px;
+  border: 1px solid color-mix(in srgb, var(--color-success) 25%, var(--color-border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-success) 7%, var(--color-surface));
+  color: var(--color-success);
+}
+
+.architecture-safety-note > .feather-icon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+}
+
+.architecture-safety-note p {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.architecture-diagram {
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+}
+
+.architecture-flow-scroll {
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px 2px 9px;
+}
+
+.architecture-flow {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(155px, 1fr));
+  gap: 18px;
+  min-width: 890px;
+  margin: 0;
+  padding: 3px 4px 8px;
+  list-style: none;
+}
+
+.architecture-flow-step {
+  position: relative;
+  min-width: 0;
+}
+
+.architecture-flow-step:not(:last-child)::after {
+  position: absolute;
+  top: 21px;
+  right: -15px;
+  z-index: 1;
+  color: var(--color-primary);
+  content: "→";
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.architecture-node {
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface-muted);
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.architecture-node[open] {
+  border-color: color-mix(in srgb, var(--color-secondary) 50%, var(--color-border));
+  background: var(--color-surface);
+}
+
+.architecture-node > summary {
+  display: grid;
+  grid-template-columns: 29px minmax(0, 1fr) 13px;
+  align-items: center;
+  gap: 9px;
+  min-height: 80px;
+  padding: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.architecture-node > summary::-webkit-details-marker {
+  display: none;
+}
+
+.architecture-node-number {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--architecture-tint);
+  color: var(--color-secondary);
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.architecture-node-copy {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.architecture-node-copy small {
+  color: var(--color-muted);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+}
+
+.architecture-node-copy strong {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.architecture-chevron {
+  width: 13px;
+  height: 13px;
+  color: var(--color-muted);
+  transition: transform 150ms ease;
+}
+
+.architecture-node[open] .architecture-chevron {
+  transform: rotate(180deg);
+}
+
+.architecture-node-body {
+  display: grid;
+  gap: 10px;
+  padding: 0 12px 13px 50px;
+}
+
+.architecture-node-body p,
+.architecture-outcome p,
+.architecture-path-card p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.architecture-node-body strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--color-text);
+  font-size: 10px;
+}
+
+.architecture-node-body code,
+.architecture-path-card code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--architecture-tint);
+  color: var(--color-secondary);
+  font-size: 9px;
+}
+
+.architecture-diagram-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.architecture-diagram-note > .feather-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.architecture-diagram-note strong {
+  color: var(--color-text);
+}
+
+.architecture-activity-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.architecture-activity-note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.architecture-activity-list {
+  display: grid;
+  gap: 0;
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.architecture-activity-item {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.architecture-activity-item time {
+  color: var(--color-muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.architecture-activity-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.architecture-activity-meta {
+  color: var(--color-muted);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.architecture-activity-meta.is-success {
+  color: var(--color-success);
+}
+
+.architecture-activity-meta.is-error {
+  color: var(--color-primary);
+}
+
+.architecture-activity-meta.is-working {
+  color: var(--color-secondary);
+}
+
+.architecture-activity-empty {
+  padding: 15px 2px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.architecture-failures,
+.architecture-other-paths {
+  display: grid;
+  gap: 12px;
+}
+
+.architecture-failures > .card-heading,
+.architecture-other-paths > .card-heading {
+  margin-bottom: 0;
+}
+
+.architecture-outcome-grid,
+.architecture-path-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.architecture-outcome,
+.architecture-path-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 15px;
+}
+
+.architecture-outcome-icon,
+.architecture-path-icon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: var(--color-success);
+}
+
+.architecture-outcome-icon.is-warning {
+  color: var(--color-primary);
+}
+
+.architecture-outcome h4,
+.architecture-path-card h4 {
+  margin: 0 0 5px;
+  font-size: 11px;
+  font-weight: 680;
+}
+
+.architecture-path-icon {
+  color: var(--color-secondary);
+}
+
+@media (max-width: 1180px) {
+  .architecture-flow-scroll {
+    overflow: visible;
+  }
+
+  .architecture-flow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 11px;
+    min-width: 0;
+    padding-left: 20px;
+  }
+
+  .architecture-flow-step:not(:last-child)::after {
+    top: auto;
+    right: auto;
+    bottom: -13px;
+    left: -13px;
+    content: "↓";
+  }
+}
+
+@media (max-width: 560px) {
+  .architecture-intro-actions {
+    width: 100%;
+  }
+
+  .architecture-outcome-grid,
+  .architecture-path-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .architecture-node > summary {
+    min-height: 68px;
+  }
+
+  .architecture-activity-item {
+    grid-template-columns: 68px minmax(0, 1fr);
+  }
+
+  .architecture-activity-meta {
+    grid-column: 2;
+  }
 }
