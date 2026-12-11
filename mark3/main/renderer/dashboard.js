@@ -1839,14 +1839,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
 
     const summary = makeElement("summary", "food-recipe-summary");
     const recipeHeading = makeElement("span", "food-recipe-heading");
-    recipeHeading.append(
-      makeElement(
-        "span",
-        "food-recipe-meal-label",
-        `${meal === "breakfast" ? "Breakfast" : "Dinner"} · ~${proteinGrams} g protein`,
-      ),
-      makeElement("strong", "", recipe.name),
-    );
+    recipeHeading.append(makeElement("strong", "", recipe.name));
     const foodIcons = makeElement("span", "food-recipe-food-icons");
     recipe.ingredients.forEach((ingredient) => {
       const food = availableFoodItems.find(
@@ -1863,13 +1856,24 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
       foodIcons.append(icon);
     });
     recipeHeading.append(foodIcons);
+    const mealIcon = makeElement(
+      "span",
+      "food-recipe-meal-icon",
+      meal === "breakfast" ? "☀️" : "🌙",
+    );
+    mealIcon.setAttribute("role", "img");
+    mealIcon.setAttribute(
+      "aria-label",
+      meal === "breakfast" ? "Breakfast" : "Dinner",
+    );
     summary.append(
+      mealIcon,
+      recipeHeading,
       makeElement(
         "span",
-        "food-recipe-meal-icon",
-        meal === "breakfast" ? "🌅" : "🌙",
+        "food-recipe-meal-chip",
+        `${meal === "breakfast" ? "Breakfast" : "Dinner"} · ~${proteinGrams} g p`,
       ),
-      recipeHeading,
     );
     card.append(summary);
 
@@ -1991,10 +1995,6 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     renderWeeklyMealPlan();
 
     ["breakfast", "dinner"].forEach((meal) => {
-      document.getElementById(`${meal}Foods`).value = plan[meal].foods;
-      document.getElementById(`${meal}Protein`).value = String(plan[meal].protein);
-      document.getElementById(`${meal}ProteinLabel`).textContent =
-        String(plan[meal].protein);
       document.getElementById(`${meal}ChartProtein`).textContent =
         String(plan[meal].protein);
     });
@@ -3145,30 +3145,6 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
       });
     });
 
-    document.querySelectorAll("[data-meal-form]").forEach((form) => {
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const formData = new FormData(form);
-        const meal = form.dataset.mealForm;
-        const dateKey = formatDateKey(new Date());
-        const protein = Number(formData.get("protein"));
-        store.foodPlans[dateKey] = {
-          ...store.foodPlans[dateKey],
-          [meal]: {
-            foods: String(formData.get("foods") || "").trim(),
-            protein: Number.isFinite(protein)
-              ? Math.max(0, Math.min(300, Math.round(protein)))
-              : 0,
-            isSaved: true,
-          },
-        };
-        const saved = save(keys.foodPlans, store.foodPlans);
-        document.getElementById("foodStatus").textContent = saved
-          ? "Meal plan saved on this device."
-          : "Meal plan could not be saved. Check available device storage.";
-        renderFoodPage();
-      });
-    });
     document.getElementById("produceForm").addEventListener("submit", (event) => {
       event.preventDefault();
       const form = event.currentTarget;

@@ -93,10 +93,15 @@ async function runSmokeTest() {
     );
     assert.ok(Number(todayRecipeProtein) > 0);
     assert.ok(Number(todayDinnerProtein) > 0);
-    assert.strictEqual(await page.inputValue("#breakfastProtein"), todayRecipeProtein);
-    assert.strictEqual(await page.textContent("#breakfastProteinLabel"), todayRecipeProtein);
-    assert.strictEqual(await page.inputValue("#dinnerProtein"), todayDinnerProtein);
-    assert.strictEqual(await page.textContent("#dinnerProteinLabel"), todayDinnerProtein);
+    assert.strictEqual(await page.locator("[data-meal-form]").count(), 0);
+    assert.strictEqual(await page.locator("#breakfastFoods, #dinnerFoods").count(), 0);
+    assert.strictEqual(await page.textContent("#breakfastChartProtein"), todayRecipeProtein);
+    assert.strictEqual(await page.textContent("#dinnerChartProtein"), todayDinnerProtein);
+    assert.strictEqual(
+      await page.getAttribute("#proteinPieChart", "data-total"),
+      String(Number(todayRecipeProtein) + Number(todayDinnerProtein)),
+    );
+    assert.match(await page.getAttribute("#proteinPieChart", "style"), /--food-protein-breakfast/);
 
     await page.click('[data-add-available-food="bananas"]');
     assert.match(await page.textContent("#availableFruits"), /Bananas/);
@@ -118,29 +123,6 @@ async function runSmokeTest() {
       await page.click("[data-remove-produce]");
     }
     assert.strictEqual(await page.textContent("#foodProduceCount"), "0 items");
-
-    await page.fill("#breakfastFoods", "Eggs and toast");
-    await page.fill("#breakfastProtein", "24");
-    await page.click('[data-meal-form="breakfast"] button[type="submit"]');
-    assert.strictEqual(await page.textContent("#breakfastProteinLabel"), "24");
-    assert.strictEqual(
-      await page.getAttribute("#proteinPieChart", "data-total"),
-      String(24 + Number(todayDinnerProtein)),
-    );
-    assert.match(await page.getAttribute("#proteinPieChart", "style"), /--food-protein-breakfast/);
-
-    await page.fill("#dinnerFoods", "Paneer and broccoli");
-    await page.fill("#dinnerProtein", "30");
-    await page.click('[data-meal-form="dinner"] button[type="submit"]');
-    assert.strictEqual(await page.textContent("#dinnerProteinLabel"), "30");
-    assert.strictEqual(await page.textContent("#breakfastProteinLabel"), "24");
-    assert.strictEqual(await page.getAttribute("#proteinPieChart", "data-total"), "54");
-    await page.fill("#dinnerFoods", "");
-    await page.fill("#dinnerProtein", "0");
-    await page.click('[data-meal-form="dinner"] button[type="submit"]');
-    assert.strictEqual(await page.inputValue("#dinnerFoods"), "");
-    assert.strictEqual(await page.textContent("#dinnerProteinLabel"), "0");
-    assert.strictEqual(await page.getAttribute("#proteinPieChart", "data-total"), "24");
 
     const expectedBreakfastDates = await page.evaluate(() => {
       const monday = new Date();
@@ -238,19 +220,25 @@ async function runSmokeTest() {
         ),
       [21, 18, 18, 16, 22, 16, 20],
     );
-    const mealProteinLabelColors = await page
+    const mealProteinChipColors = await page
       .locator(
-        "#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-meal-label",
+        "#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-meal-chip",
       )
-      .evaluateAll((labels) =>
-        labels.map((label) => getComputedStyle(label).color),
+      .evaluateAll((chips) =>
+        chips.map((chip) => getComputedStyle(chip).backgroundColor),
       );
-    assert.notStrictEqual(mealProteinLabelColors[0], mealProteinLabelColors[1]);
-    const todayMealLabels = await page
-      .locator("#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-meal-label")
+    assert.notStrictEqual(mealProteinChipColors[0], mealProteinChipColors[1]);
+    const todayMealChips = await page
+      .locator("#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-meal-chip")
       .allTextContents();
-    assert.match(todayMealLabels[0], /^Breakfast · ~\d+ g protein$/);
-    assert.match(todayMealLabels[1], /^Dinner · ~\d+ g protein$/);
+    assert.match(todayMealChips[0], /^Breakfast · ~\d+ g p$/);
+    assert.match(todayMealChips[1], /^Dinner · ~\d+ g p$/);
+    assert.deepStrictEqual(
+      await page
+        .locator("#breakfastWeekPlan .food-day-plan[data-today='true'] .food-recipe-meal-icon")
+        .evaluateAll((icons) => icons.map((icon) => icon.getAttribute("aria-label"))),
+      ["Breakfast", "Dinner"],
+    );
     assert.strictEqual(
       await page
         .locator("#breakfastWeekPlan .food-recipe-heading strong")
