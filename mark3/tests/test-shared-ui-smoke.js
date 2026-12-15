@@ -179,6 +179,12 @@ async function runSmokeTest() {
         document.getElementById("ollamaConnectionStatus")?.dataset.state ===
         "connected",
     );
+    assert.strictEqual(
+      await page.locator("#ollamaConnectionStatus").evaluate(
+        (status) => status.closest("#assistantLogsView") !== null,
+      ),
+      true,
+    );
     assert.match(
       await page.locator("#ollamaConnectionDetails").textContent(),
       /ollama\.vpn\.example.*qwen3\.5:4b.*18 ms/,
@@ -233,6 +239,12 @@ async function runSmokeTest() {
     assert.match(await page.locator(".architecture-node").nth(1).textContent(), /Ollama|next action/i);
     await page.click(".assistant-shortcut");
     await page.waitForFunction(() => !document.getElementById("browserAssistantPanel").hidden);
+    await page.locator("#assistantLogsTab").click();
+    assert.strictEqual(
+      await page.locator("#ollamaConnectionStatus").isVisible(),
+      true,
+    );
+    await page.locator("#assistantLiveTab").click();
     await page.locator("#cmd").click();
     assert.strictEqual(await page.evaluate(() => document.activeElement?.id), "cmd");
     await page.locator("#cmd").fill("Test browser assistant input");

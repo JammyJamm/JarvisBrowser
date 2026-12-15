@@ -358,14 +358,6 @@
                       </div>
                     </section>
                     <form id="ai-form" autocomplete="off" onsubmit="event.preventDefault(); return false;">
-                      <section id="ollamaConnectionStatus" class="ollama-connection-status" role="status" aria-live="polite" data-state="checking">
-                        <div class="ollama-connection-heading">
-                          <span id="ollamaConnectionState" class="ollama-connection-state">Checking</span>
-                          <button id="checkOllamaConnectionButton" class="subtle-button" type="button">Check connection</button>
-                        </div>
-                        <p id="ollamaConnectionDetails">Checking the configured Ollama server…</p>
-                        <small id="ollamaConnectionLastResult">No health check completed yet.</small>
-                      </section>
                       <div class="statusBlock" role="status" aria-live="polite">
                         <img src="./icon/logo.svg" alt="" />
                         <p id="statusText">Ready when you are</p>
@@ -388,6 +380,14 @@
                   </div>
                 </section>
                 <section id="assistantLogsView" class="assistant-panel-view assistant-logs-view" role="tabpanel" aria-labelledby="assistantLogsTab" hidden inert>
+                  <section id="ollamaConnectionStatus" class="ollama-connection-status" role="status" aria-live="polite" data-state="checking">
+                    <div class="ollama-connection-heading">
+                      <span id="ollamaConnectionState" class="ollama-connection-state">Checking</span>
+                      <button id="checkOllamaConnectionButton" class="subtle-button" type="button">Check connection</button>
+                    </div>
+                    <p id="ollamaConnectionDetails">Checking the configured Ollama server…</p>
+                    <small id="ollamaConnectionLastResult">No health check completed yet.</small>
+                  </section>
                   <div id="logs" class="panel-view active" role="log" aria-label="Jarvis activity logs" aria-live="polite"></div>
                 </section>
               </aside>

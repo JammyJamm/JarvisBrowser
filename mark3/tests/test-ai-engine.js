@@ -17,7 +17,10 @@ for (const key of ollamaEnvironmentKeys) delete process.env[key];
 process.env.AI_MODEL = "qwen3.5:4b";
 
 const originalFetch = globalThis.fetch;
-const { default: aiEngine } = await import("../backend/aiEngine.js");
+const {
+  default: aiEngine,
+  verifyBrowserTask,
+} = await import("../backend/aiEngine.js");
 globalThis.__jarvisValidationMarkInitialized?.();
 
 const healthyRuntimeDiagnostics = async () => ({
@@ -40,6 +43,21 @@ const ollamaResponse = (value) =>
     })}\n`,
     { status: 200, headers: { "Content-Type": "application/x-ndjson" } },
   );
+const ollamaChatResponse = (value) =>
+  new Response(
+    JSON.stringify({
+      message: { role: "assistant", content: JSON.stringify(value) },
+      done: true,
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+const getRequestPrompt = (body) =>
+  body.prompt ??
+  body.messages
+    ?.filter(({ role }) => role === "user")
+    .map(({ content }) => content)
+    .join("\n") ??
+  "";
 const isTaskVerificationRequest = (body) =>
   Boolean(body.format?.properties?.status);
 const completedTaskVerification = (evidence, reply = "Successfully completed the requested task.") => ({
@@ -181,7 +199,12 @@ try {
   let boundedPlannerPrompt = "";
   globalThis.fetch = async (_url, request) => {
     const body = JSON.parse(request.body);
-    boundedPlannerPrompt = body.prompt;
+    boundedPlannerPrompt = getRequestPrompt(body);
+    assert.deepEqual(body.messages, [
+      { role: "user", content: boundedPlannerPrompt },
+    ]);
+    assert.equal(body.think, false);
+    assert.equal(body.stream, false);
     assert.equal(body.options.num_predict, 256);
     return new Response(
       `${JSON.stringify({
@@ -227,7 +250,7 @@ try {
 
   let pageReferencePrompt = "";
   globalThis.fetch = async (_url, request) => {
-    pageReferencePrompt = JSON.parse(request.body).prompt;
+    pageReferencePrompt = getRequestPrompt(JSON.parse(request.body));
     return new Response(
       `${JSON.stringify({
         response: JSON.stringify({
@@ -316,7 +339,7 @@ try {
         { status: 200, headers: { "Content-Type": "application/x-ndjson" } },
       );
     }
-    repairPrompt = body.prompt;
+    repairPrompt = getRequestPrompt(body);
     return new Response(
       `${JSON.stringify({
         response: JSON.stringify({
@@ -363,7 +386,7 @@ try {
         { status: 200, headers: { "Content-Type": "application/x-ndjson" } },
       );
     }
-    unsupportedActionRepairPrompt = body.prompt;
+    unsupportedActionRepairPrompt = getRequestPrompt(body);
     return new Response(
       `${JSON.stringify({
         response: JSON.stringify({
@@ -498,6 +521,30 @@ try {
   assert.equal(searchScenario.result.success, true);
   assert.match(searchScenario.result.reply, /search results/i);
 
+  let deterministicSearchLlmCalls = 0;
+  globalThis.fetch = async () => {
+    deterministicSearchLlmCalls += 1;
+    throw new Error("A deterministic search should not invoke Ollama.");
+  };
+  const verifiedSearch = await verifyBrowserTask(
+    'Search for "qwen performance test" and identify a matching result.',
+    {
+      url: "https://example.test/search?q=qwen+performance+test",
+      title: "Search results for qwen performance test",
+      text: "Three matching results are shown.",
+      elements: [
+        {
+          kind: "link",
+          label: "Qwen performance test results",
+          href: "https://example.test/result",
+        },
+      ],
+    },
+    [],
+  );
+  assert.equal(verifiedSearch.status, "completed");
+  assert.equal(deterministicSearchLlmCalls, 0);
+
   const navigationScenario = await runAnswerScenario(
     "Open https://example.test/help",
     {
@@ -512,6 +559,14 @@ try {
     ),
   );
   assert.equal(navigationScenario.result.taskState, "COMPLETED");
+  assert(
+    navigationScenario.progress.some(
+      (event) =>
+        event.stage === "task_verification" &&
+        event.verificationMode === "navigation" &&
+        event.promptTokens === 0,
+    ),
+  );
 
   const formScenario = await runAnswerScenario(
     "Submit the profile form",
@@ -620,7 +675,7 @@ try {
   let uploadSelections = 0;
   let uploadExecutions = 0;
   globalThis.fetch = async (_url, request) => {
-    uploadPrompt = JSON.parse(request.body).prompt;
+    uploadPrompt = getRequestPrompt(JSON.parse(request.body));
     return ollamaResponse({
       action: "upload",
       targetId: 0,
@@ -703,7 +758,7 @@ try {
       { action: "answer", answer: "Checkout is open." },
     ];
     if (multiStepPlanIndex === 2) {
-      multiStepReplanPrompt = body.prompt;
+      multiStepReplanPrompt = getRequestPrompt(body);
     }
     return ollamaResponse(plans[multiStepPlanIndex++]);
   };
@@ -955,7 +1010,7 @@ try {
   globalThis.fetch = async (_url, request) => {
     const body = JSON.parse(request.body);
     if (isTaskVerificationRequest(body)) {
-      ambiguousActionPrompt = body.prompt;
+      ambiguousActionPrompt = getRequestPrompt(body);
       return ollamaResponse(
         completedTaskVerification(
           "Request confirmation: RQ-4821",
@@ -1008,6 +1063,35 @@ try {
     action: "click",
     targetId: 0,
     answer: "Submit the payment.",
+  };
+  const runApprovalSnapshotScenario = async (approvalText) => {
+    let currentPage = paymentPage;
+    let actionExecutions = 0;
+    globalThis.fetch = async (_url, request) => {
+      const body = JSON.parse(request.body);
+      return isTaskVerificationRequest(body)
+        ? ollamaResponse(
+            completedTaskVerification("Order confirmed. Thank you for your order."),
+          )
+        : ollamaResponse(paymentPlan);
+    };
+    const result = await aiEngine.runBrowserTask("Buy this item", {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => currentPage,
+      requestPaymentApproval: async () => {
+        currentPage = { ...paymentPage, text: approvalText };
+        return true;
+      },
+      executeAction: async () => {
+        actionExecutions += 1;
+        currentPage = {
+          ...paymentPage,
+          text: "Order confirmed. Thank you for your order.",
+        };
+        return { success: true, description: "Payment submitted." };
+      },
+    });
+    return { result, actionExecutions };
   };
   assert.equal(
     aiEngine.requiresPaymentApproval(paymentPage, { type: "click" }, paymentPage.elements[0]),
@@ -1107,6 +1191,26 @@ try {
   assert.equal(approvedPaymentTask.paymentApproved, true);
   assert.match(approvedPaymentTask.reply, /order is confirmed/i);
   assert.equal(paymentActionExecutions, 1);
+
+  const stableTotalApproval = await runApprovalSnapshotScenario(
+    "Order total INR 1234. Payment method. Discount: ₹100.00.",
+  );
+  assert.equal(stableTotalApproval.result.taskState, "COMPLETED");
+  assert.equal(
+    stableTotalApproval.actionExecutions,
+    1,
+    "A changing unrelated price must not invalidate approval of an unchanged order total.",
+  );
+
+  const changedTotalApproval = await runApprovalSnapshotScenario(
+    "Order total: ₹2,000.00. Payment method.",
+  );
+  assert.equal(changedTotalApproval.result.taskState, "FAILED");
+  assert.equal(
+    changedTotalApproval.actionExecutions,
+    0,
+    "A genuinely changed order total must still prevent the approved action.",
+  );
 
   globalThis.fetch = async () =>
     new Response(
@@ -1252,10 +1356,19 @@ try {
   globalThis.fetch = async (url, request) => {
     assert.equal(
       String(url),
-      "https://ollama.example.invalid/proxy/api/generate",
+      "https://ollama.example.invalid/proxy/api/chat",
     );
     assert.equal(request.headers.Authorization, "Bearer remote-test-secret");
     const body = JSON.parse(request.body);
+    assert.equal(body.model, "remote-qwen:4b");
+    assert.deepEqual(body.messages, [
+      {
+        role: "user",
+        content: getRequestPrompt(body),
+      },
+    ]);
+    assert.equal(body.think, false);
+    assert.equal(body.stream, false);
     assert.equal(
       body.format.properties.actions.items.properties.action.enum.length,
       7,
@@ -1273,13 +1386,7 @@ try {
               },
             ],
           };
-    return new Response(
-      `${JSON.stringify({
-        response: JSON.stringify(planResponse),
-        done: true,
-      })}\n`,
-      { status: 200, headers: { "Content-Type": "application/x-ndjson" } },
-    );
+    return ollamaChatResponse(planResponse);
   };
   const remotePlan = await remoteAiEngine.planBrowserAction(
     "Search for a private network endpoint",
@@ -1327,7 +1434,7 @@ try {
   let taskInferenceStarted = false;
   const remoteTaskHealthStates = [];
   globalThis.fetch = async (url) => {
-    if (String(url).endsWith("/api/generate")) taskInferenceStarted = true;
+    if (String(url).endsWith("/api/chat")) taskInferenceStarted = true;
     return new Response(
       JSON.stringify({ models: [{ name: "another-model:latest" }] }),
       { status: 200, headers: { "Content-Type": "application/json" } },

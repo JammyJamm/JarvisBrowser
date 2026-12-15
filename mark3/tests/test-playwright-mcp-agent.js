@@ -420,7 +420,10 @@ try {
   let planIndex = 0;
   globalThis.fetch = async (_url, request) => {
     const body = JSON.parse(request.body);
-    assert.match(body.prompt, /Buy iPhone 18 from Flipkart/i);
+    const prompt = body.messages?.find(({ role }) => role === "user")?.content;
+    assert.match(prompt, /Buy iPhone 18 from Flipkart/i);
+    assert.equal(body.think, false);
+    assert.equal(body.stream, false);
     const plan = plans[planIndex++];
     return new Response(
       `${JSON.stringify({
