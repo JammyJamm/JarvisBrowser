@@ -145,16 +145,6 @@ async function bootstrapJarvisPlatform() {
     adapters.engine.setSettings(settings.getAllSync()).catch(() => {});
   }
 
-  // Forward native permission prompts through shared PermissionManager
-  adapters.engine.on("permission-requested", async (req) => {
-    if (!req?.origin || !req?.permission) return;
-    const granted = await permissions.requestPermission(req.origin, req.permission, {
-      isPrivate: Boolean(req.isPrivate),
-    });
-    if (typeof window.browserAPI?.respondPermission === "function" && req.requestId) {
-      await window.browserAPI.respondPermission(req.requestId, granted);
-    }
-  });
 
   // Expose unified runtime
   const runtime = {

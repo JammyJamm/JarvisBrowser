@@ -981,8 +981,8 @@ import {
       capturedText = (currentState.combinedText || currentState.ocr?.text || "").trim();
     }
     const text = capturedText || String(activePageText || "").trim();
-    if (!text) return null;
     if (!isLocalBackendUrl(getBackendUrl()) && !remoteAiConsentGranted) return null;
+    if (!text && !tabUrl) return null;
     return {
       title: currentState?.title || "",
       url: currentState?.url || tabUrl || "",

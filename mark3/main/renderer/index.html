@@ -19,8 +19,8 @@
           <span>jarvis<span class="brand-browser"> browser</span></span>
         </a>
         <nav class="primary-nav" aria-label="Main navigation">
-          <button class="nav-link active" type="button" data-page="dashboard" aria-current="page" aria-label="Overview" title="Overview"><span class="nav-icon feather-icon" data-feather="home" aria-hidden="true"></span><span>Overview</span></button>
-          <button class="nav-link" type="button" data-page="browser" aria-label="Browser" title="Browser"><span class="nav-icon feather-icon" data-feather="globe" aria-hidden="true"></span><span>Browser</span></button>
+          <button class="nav-link" type="button" data-page="dashboard" aria-label="Overview" title="Overview"><span class="nav-icon feather-icon" data-feather="home" aria-hidden="true"></span><span>Overview</span></button>
+          <button class="nav-link active" type="button" data-page="browser" aria-current="page" aria-label="Browser" title="Browser"><span class="nav-icon feather-icon" data-feather="globe" aria-hidden="true"></span><span>Browser</span></button>
           <button class="nav-link" type="button" data-page="agent" aria-label="Page agent" title="Page agent"><span class="nav-icon feather-icon" data-feather="search" aria-hidden="true"></span><span>Page agent</span></button>
           <button class="nav-link" type="button" data-page="architecture" aria-label="Architecture" title="Architecture"><span class="nav-icon feather-icon" data-feather="git-branch" aria-hidden="true"></span><span>Architecture</span></button>
           <button class="nav-link" type="button" data-page="finance" aria-label="Finance" title="Finance"><span class="nav-icon feather-icon" data-feather="dollar-sign" aria-hidden="true"></span><span>Finance</span></button>
@@ -70,7 +70,7 @@
           </div>
           <div class="topbar-actions">
             <button class="icon-button" type="button" data-action="toggle-theme" aria-label="Toggle color theme" title="Toggle color theme"><span class="feather-icon" data-feather="moon" aria-hidden="true"></span></button>
-            <button class="assistant-shortcut" type="button" data-page="assistant"><span class="assistant-spark feather-icon" data-feather="zap" aria-hidden="true"></span><span>Ask Jarvis</span></button>
+            <button class="assistant-shortcut" type="button" data-page="assistant"><span class="assistant-spark feather-icon" data-feather="zap" aria-hidden="true"></span><span>Browser Agent</span></button>
             <div class="window-controls" aria-label="Window controls">
               <button class="window-control" type="button" data-window-action="minimize" aria-label="Minimize" title="Minimize">
                 <span class="window-control-icon feather-icon" data-feather="minus" aria-hidden="true"></span>
@@ -87,7 +87,7 @@
         </header>
 
         <div class="page-outlet">
-          <section id="dashboardPage" class="app-page dashboard-page" data-page-view="dashboard">
+          <section id="dashboardPage" class="app-page dashboard-page" data-page-view="dashboard" hidden>
             <div class="welcome-row">
               <div><p class="eyebrow">MONDAY, YOUR WAY</p><h2>Good to see you<span class="accent-period">.</span></h2><p class="muted">A little more focus, a lot less switching.</p></div>
               <div class="customize-actions"><button id="restoreCardsBtn" class="subtle-button" type="button" hidden>Restore hidden</button><button id="customizeBtn" class="subtle-button" type="button" aria-pressed="false">Customize</button></div>
@@ -171,7 +171,7 @@
             </div>
           </section>
 
-          <section id="browserPage" class="app-page browser-page" data-page-view="browser" hidden>
+          <section id="browserPage" class="app-page browser-page" data-page-view="browser">
             <div id="nav" class="browser-toolbar">
               <button id="browserHomeButton" class="toolbar-button" type="button" title="Dashboard" aria-label="Dashboard" data-page="dashboard"><span class="feather-icon" data-feather="home" aria-hidden="true"></span></button>
               <button id="backButton" class="toolbar-button" type="button" title="Back" aria-label="Back" onclick="goBack()"><span class="icon feather-icon" data-feather="chevron-left" aria-hidden="true"></span></button>
@@ -183,7 +183,7 @@
               <button id="browserFindButton" class="toolbar-button browser-tool-button" type="button" data-browser-tool="find" aria-label="Find in page (Ctrl+F)" title="Find in page (Ctrl+F)">
                 <span class="icon feather-icon" data-feather="search" aria-hidden="true"></span>
               </button>
-              <button id="browserAssistantButton" class="toolbar-button browser-assistant-button" type="button" aria-label="Ask Jarvis" title="Ask Jarvis" aria-expanded="false">
+              <button id="browserAssistantButton" class="toolbar-button browser-assistant-button" type="button" aria-label="Open Browser Agent" title="Browser Agent" aria-expanded="false">
                 <span class="icon feather-icon" data-feather="message-circle" aria-hidden="true"></span>
               </button>
               <button class="toolbar-button browser-tool-button" type="button" data-browser-tool="bookmark" aria-label="Save page" title="Save page" aria-pressed="false">
@@ -332,18 +332,32 @@
             </section>
             <div id="layout" class="browser-layout">
               <div id="browser" aria-label="Browser content"></div>
-              <aside id="browserAssistantPanel" class="browser-assistant-panel" aria-label="Ask Jarvis" aria-hidden="true" inert>
+              <aside id="browserAssistantPanel" class="browser-assistant-panel" aria-label="Browser Agent" aria-hidden="true" inert hidden>
                 <div class="browser-assistant-heading">
-                  <div><span class="assistant-spark feather-icon" data-feather="zap" aria-hidden="true"></span><strong>Ask Jarvis</strong></div>
+                  <div><span class="assistant-spark feather-icon" data-feather="zap" aria-hidden="true"></span><strong>Browser Agent</strong></div>
                   <div class="assistant-tabs" role="tablist" aria-label="Jarvis panel views">
                     <button id="assistantLiveTab" class="assistant-tab active" type="button" role="tab" aria-selected="true" aria-controls="assistantLiveView" tabindex="0">Live</button>
                     <button id="assistantLogsTab" class="assistant-tab" type="button" role="tab" aria-selected="false" aria-controls="assistantLogsView" tabindex="-1">Jarvis Logs</button>
                   </div>
-                  <button id="closeBrowserAssistant" class="icon-button" type="button" aria-label="Close Ask Jarvis" title="Close"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button>
+                  <button id="closeBrowserAssistant" class="icon-button" type="button" aria-label="Close Browser Agent" title="Close"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button>
                 </div>
                 <section id="assistantLiveView" class="assistant-panel-view" role="tabpanel" aria-labelledby="assistantLiveTab">
                   <div id="aiForm">
-                    <div id="assistantConversation" class="assistant-conversation" role="log" aria-label="Conversation with Jarvis" aria-live="polite"></div>
+                    <div id="assistantConversation" class="assistant-conversation" role="log" aria-label="Browser task activity" aria-live="polite"></div>
+                    <section id="paymentApprovalPanel" class="payment-approval-panel" role="dialog" aria-labelledby="paymentApprovalTitle" hidden>
+                      <h3 id="paymentApprovalTitle">Approve payment or order?</h3>
+                      <p>Jarvis paused before submitting this payment/order. This approval applies to one submission only.</p>
+                      <dl>
+                        <div><dt>Merchant</dt><dd id="paymentApprovalMerchant"></dd></div>
+                        <div><dt>Amount</dt><dd id="paymentApprovalAmount"></dd></div>
+                        <div><dt>Action</dt><dd id="paymentApprovalAction"></dd></div>
+                      </dl>
+                      <p class="payment-approval-warning">Jarvis will not enter card details, passwords, or one-time codes.</p>
+                      <div class="payment-approval-controls">
+                        <button id="denyPaymentButton" class="subtle-button" type="button">Stop before payment</button>
+                        <button id="approvePaymentButton" class="primary-button" type="button">Approve this submission</button>
+                      </div>
+                    </section>
                     <form id="ai-form" autocomplete="off" onsubmit="event.preventDefault(); return false;">
                       <div class="statusBlock" role="status" aria-live="polite">
                         <img src="./icon/logo.svg" alt="" />
@@ -352,12 +366,13 @@
                       <div class="cmd-box">
                         <textarea
                           id="cmd"
-                          placeholder="Ask Jarvis to inspect or browse this page. Review and approve each action..."
+                          placeholder="Describe a task for the current page or browser..."
                           rows="3"
                           autocomplete="off"
                           spellcheck="false"
                         ></textarea>
-                        <button id="submitCmdBtn" type="button" class="cmd-send-btn" title="Send Question" aria-label="Send question">
+                        <button id="stopAgentTaskBtn" type="button" class="subtle-button" hidden>Stop</button>
+                        <button id="submitCmdBtn" type="button" class="cmd-send-btn" title="Run browser task" aria-label="Run browser task">
                           <span class="feather-icon" data-feather="send" aria-hidden="true"></span>
                         </button>
                       </div>
@@ -415,73 +430,84 @@
 
           <section id="architecturePage" class="app-page section-page architecture-page" data-page-view="architecture" hidden>
             <div class="section-intro">
-              <div><p class="eyebrow">HOW JARVIS WORKS</p><h2>Architecture</h2><p class="muted">Follow a browser request from your prompt through planning, approval, execution, and the result.</p></div>
-              <div class="architecture-intro-actions"><span class="sample-badge">ONE ACTION PER APPROVAL</span><button class="primary-button" type="button" data-page="assistant"><span class="feather-icon" data-feather="zap" aria-hidden="true"></span> Open Ask Jarvis</button></div>
+              <div><p class="eyebrow">HOW JARVIS WORKS</p><h2>Architecture</h2><p class="muted">Jarvis carries out multi-step tasks in the active browser tab and verifies each action.</p></div>
+              <div class="architecture-intro-actions"><span class="sample-badge">JARVIS + OLLAMA</span><button class="primary-button" type="button" data-page="assistant"><span class="feather-icon" data-feather="zap" aria-hidden="true"></span> Open Browser Agent</button></div>
             </div>
 
-            <div class="architecture-safety-note"><span class="feather-icon" data-feather="shield" aria-hidden="true"></span><p><strong>You stay in control.</strong> Jarvis proposes one browser action at a time. Nothing is executed until you approve it; asking for another action starts a new plan.</p></div>
+            <div class="architecture-safety-note"><span class="feather-icon" data-feather="shield" aria-hidden="true"></span><p><strong>Payment approval boundary.</strong> Navigation, search, product discovery, and ordinary page actions run automatically. Jarvis pauses for your approval before submitting a payment or order.</p></div>
 
             <section class="dashboard-card architecture-diagram" aria-labelledby="architectureFlowTitle">
-              <div class="card-heading"><div><p class="eyebrow">BROWSER AGENT · MAIN FLOW</p><h3 id="architectureFlowTitle">From request to outcome</h3></div><span class="sample-note">Expand a node for details</span></div>
+              <div class="card-heading"><div><p class="eyebrow">JARVIS BROWSER AUTOMATION</p><h3 id="architectureFlowTitle">Task request to verified browser outcome</h3></div><span class="sample-note">Playwright MCP</span></div>
+              <p id="architectureConditionStatus" class="architecture-condition-status" role="status" aria-live="polite" data-state="idle">Waiting for a browser task.</p>
               <div class="architecture-flow-scroll">
-                <ol class="architecture-flow">
-                  <li class="architecture-flow-step">
+                <ol id="architectureFlow" class="architecture-flow">
+                  <li class="architecture-flow-step" data-flow-step="1">
                     <details class="architecture-node" open>
-                      <summary><span class="architecture-node-number">01</span><span class="architecture-node-copy"><small>YOU · ASK JARVIS</small><strong>Request &amp; context</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <summary><span class="architecture-node-number">01</span><span class="architecture-node-copy"><small>USER INTERFACE</small><strong>Jarvis UI (Electron)</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
                       <div class="architecture-node-body">
-                        <p><strong>What happens</strong>Your request and the active browser page are collected. A snapshot includes page text and up to 40 visible controls; sensitive fields are excluded.</p>
-                        <p><strong>If the snapshot fails</strong>The failure is logged and planning continues without page details.</p>
+                        <p><strong>Input</strong>The user gives Jarvis a goal for the current browser tab.</p>
+                        <p><strong>Context</strong>Jarvis reads the active page and reports task progress in this panel.</p>
                       </div>
                     </details>
                   </li>
-                  <li class="architecture-flow-step">
+                  <li class="architecture-flow-step" data-flow-step="2">
                     <details class="architecture-node">
-                      <summary><span class="architecture-node-number">02</span><span class="architecture-node-copy"><small>LOCAL BACKEND · OLLAMA</small><strong>Plan one action</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <summary><span class="architecture-node-number">02</span><span class="architecture-node-copy"><small>LOCAL AI MODEL</small><strong>Qwen3.5:4b (Ollama)</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
                       <div class="architecture-node-body">
-                        <p><strong>Where it calls</strong>The app sends the request to <code>/agent/plan</code> on the Jarvis backend (default <code>127.0.0.1:9000</code>). The backend asks Ollama (default <code>127.0.0.1:11434</code>) for one answer or action.</p>
-                        <p><strong>Safety check</strong>The plan is parsed and limited to supported actions: navigate, scroll, click a visible link/button, or type into a visible non-sensitive text field.</p>
-                        <p><strong>If planning fails</strong>The backend/model error is returned to the assistant. When page text is available, Jarvis may still give an offline extractive answer; browser actions remain unavailable.</p>
+                        <p><strong>Planning</strong>The local Ollama model selects one validated next action at a time.</p>
+                        <p><strong>Loop</strong>Jarvis re-reads the page after each action and continues until the goal, a safety stop, or cancellation.</p>
                       </div>
                     </details>
                   </li>
-                  <li class="architecture-flow-step">
+                  <li class="architecture-flow-step" data-flow-step="3">
                     <details class="architecture-node">
-                      <summary><span class="architecture-node-number">03</span><span class="architecture-node-copy"><small>YOU · REVIEW GATE</small><strong>Approve or cancel</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <summary><span class="architecture-node-number">03</span><span class="architecture-node-copy"><small>AI REASONING</small><strong>Intent recognition and tool selection</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
                       <div class="architecture-node-body">
-                        <p><strong>What you see</strong>The proposed action and its target are shown before anything changes in the browser.</p>
-                        <p><strong>Approve</strong>Only this displayed action is sent to execution.</p>
-                        <p><strong>Cancel</strong>No browser action is sent. An answer-only plan also skips execution.</p>
+                        <p><strong>Recognize</strong>Interpret the task using the user's request and current-page context.</p>
+                        <p><strong>Select</strong>Choose navigation, search, click, text entry, dropdown, or scroll actions as needed.</p>
+                        <div class="architecture-condition-branches" aria-label="Condition outcomes">
+                          <p class="architecture-condition-branch" data-condition-branch="yes"><strong>YES</strong><span>Continue to browser automation.</span></p>
+                          <p class="architecture-condition-branch" data-condition-branch="no"><strong>NO</strong><span>Answer or stop when no browser tool is needed.</span></p>
+                        </div>
                       </div>
                     </details>
                   </li>
-                  <li class="architecture-flow-step">
+                  <li class="architecture-flow-step" data-flow-step="4">
                     <details class="architecture-node">
-                      <summary><span class="architecture-node-number">04</span><span class="architecture-node-copy"><small>APP · ELECTRON MAIN</small><strong>Execute safely</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <summary><span class="architecture-node-number">04</span><span class="architecture-node-copy"><small>ACTION ENGINE</small><strong>Browser Automation Layer</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
                       <div class="architecture-node-body">
-                        <p><strong>Where it runs</strong>The approved action crosses the preload IPC bridge into Electron's main process and is applied to the active browser tab.</p>
-                        <p><strong>Checked again</strong>The active page URL, action type, and target are revalidated. If the page changed or a target is stale, execution stops.</p>
-                        <p><strong>Not allowed</strong>The agent does not submit forms, upload/download files, or interact with detected sensitive fields.</p>
+                        <p><strong>Execution</strong>Structured actions run through the Playwright MCP server attached to Electron.</p>
+                        <p><strong>Safety</strong>Targets come from the current accessibility snapshot; arbitrary page-code execution is not exposed.</p>
                       </div>
                     </details>
                   </li>
-                  <li class="architecture-flow-step">
+                  <li class="architecture-flow-step" data-flow-step="5">
                     <details class="architecture-node">
-                      <summary><span class="architecture-node-number">05</span><span class="architecture-node-copy"><small>APP · ASSISTANT</small><strong>Show the outcome</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <summary><span class="architecture-node-number">05</span><span class="architecture-node-copy"><small>BROWSER CONTROL</small><strong>Electron webContents or Playwright</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
                       <div class="architecture-node-body">
-                        <p><strong>Success</strong>The assistant shows what happened and records the result in Jarvis Logs.</p>
-                        <p><strong>Failure</strong>The action error is shown in the conversation and logged. Jarvis does not retry or continue automatically.</p>
-                        <p><strong>Next step</strong>Review the page and send a new request to plan the next action.</p>
+                        <p><strong>Active tab</strong>Playwright MCP attaches to the selected Electron page through a loopback-only DevTools connection.</p>
+                        <p><strong>OCR</strong>Local OCR supplements sparse page snapshots and is skipped for private or sensitive pages.</p>
+                      </div>
+                    </details>
+                  </li>
+                  <li class="architecture-flow-step" data-flow-step="6">
+                    <details class="architecture-node">
+                      <summary><span class="architecture-node-number">06</span><span class="architecture-node-copy"><small>SHOPPING TARGET</small><strong>Amazon.in</strong></span><span class="architecture-chevron feather-icon" data-feather="chevron-down" aria-hidden="true"></span></summary>
+                      <div class="architecture-node-body">
+                        <p><strong>Normal actions</strong>Navigate, search, compare items, and update the cart without repeated approval prompts.</p>
+                        <p><strong>Payment</strong>Stop before a payment or order submission and show the merchant, detected amount, and action.</p>
+                        <p><strong>Approval</strong>One explicit approval authorizes one final submission. Credentials, card details, and one-time codes stay out of agent entry.</p>
                       </div>
                     </details>
                   </li>
                 </ol>
               </div>
-              <p class="architecture-diagram-note"><span class="feather-icon" data-feather="info" aria-hidden="true"></span> Live milestones appear in Recent Activity below. Detailed action results remain available in <strong>Ask Jarvis → Jarvis Logs</strong>.</p>
+              <p class="architecture-diagram-note"><span class="feather-icon" data-feather="info" aria-hidden="true"></span> Live milestones appear in Recent Activity below. Task steps and results remain available in <strong>Browser Agent → Jarvis Logs</strong>.</p>
             </section>
 
             <section class="dashboard-card architecture-activity-panel" aria-labelledby="architectureActivityTitle">
               <div class="card-heading"><div><p class="eyebrow">LIVE + RECENT</p><h3 id="architectureActivityTitle">Agent activity</h3></div><button id="architectureClearActivity" class="subtle-button" type="button">Clear history</button></div>
-              <p class="architecture-activity-note">Status milestones from Ask Jarvis and the read-only Page Agent are saved locally. Prompt text and page contents are not copied into this activity list.</p>
+              <p class="architecture-activity-note">Status milestones from Browser Agent and the read-only Page Agent are saved locally. Prompt text and page contents are not copied into this activity list.</p>
               <ol id="architectureActivityList" class="architecture-activity-list" role="log" aria-live="polite" aria-relevant="additions"></ol>
             </section>
 
@@ -494,7 +520,7 @@
                 </article>
                 <article class="dashboard-card architecture-outcome">
                   <span class="architecture-outcome-icon feather-icon" data-feather="x-circle" aria-hidden="true"></span>
-                  <div><h4>Cancelled or answer-only</h4><p>Canceling a proposed action makes no browser change. If Jarvis only has an answer, there is no execution step.</p></div>
+                  <div><h4>Stopped or answer-only</h4><p>A stopped request makes no browser change. If Jarvis only has an answer, there is no execution step.</p></div>
                 </article>
                 <article class="dashboard-card architecture-outcome">
                   <span class="architecture-outcome-icon is-warning feather-icon" data-feather="refresh-cw" aria-hidden="true"></span>
@@ -502,7 +528,7 @@
                 </article>
                 <article class="dashboard-card architecture-outcome">
                   <span class="architecture-outcome-icon feather-icon" data-feather="alert-triangle" aria-hidden="true"></span>
-                  <div><h4>Action execution failed</h4><p>The error is returned to the assistant, shown beside the proposed action, and added to Jarvis Logs. There is no silent retry.</p></div>
+                  <div><h4>Action execution failed</h4><p>The error is returned to the assistant, shown beside the action result, and added to Jarvis Logs. There is no silent retry.</p></div>
                 </article>
               </div>
             </section>
@@ -512,7 +538,7 @@
               <div class="architecture-path-grid">
                 <article class="dashboard-card architecture-path-card">
                   <span class="architecture-path-icon feather-icon" data-feather="message-circle" aria-hidden="true"></span>
-                  <div><h4>Chat &amp; page Q&amp;A</h4><p>The backend's <code>/run</code> route calls the chat engine for text answers. It is separate from the approved browser-action flow; page answers can use an offline text-only fallback.</p></div>
+                  <div><h4>Chat &amp; page Q&amp;A</h4><p>The backend's <code>/run</code> route calls the chat engine for text answers. It is separate from the automatic browser-action flow; page answers can use an offline text-only fallback.</p></div>
                 </article>
                 <article class="dashboard-card architecture-path-card">
                   <span class="architecture-path-icon feather-icon" data-feather="search" aria-hidden="true"></span>

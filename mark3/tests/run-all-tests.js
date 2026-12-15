@@ -13,9 +13,11 @@ import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const testFiles = [
+  "test-preload-bridge.js",
   "test-shared-packages.js",
   "test-shared-ui-smoke.js",
   "test-ai-engine.js",
+  "test-playwright-mcp-agent.js",
   "test-browser-agent.js",
   "test-page-agent.js",
   "test-capture-ocr.js",

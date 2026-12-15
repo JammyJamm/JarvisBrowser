@@ -13,6 +13,16 @@ const fs = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 const sharp = require("sharp");
 const { createWorker } = require("tesseract.js");
+const SUPPORTED_LANGUAGES = new Set([
+  "eng",
+  "eng+spa",
+  "eng+fra",
+  "eng+deu",
+  "eng+hin",
+  "eng+tam",
+  "eng+jpn",
+  "eng+chi_sim",
+]);
 
 let pageIntelPromise = null;
 function getPageIntelligence() {
@@ -172,6 +182,9 @@ async function handleRunOcr(jobId, payload) {
 
   if (!imagePath) {
     throw new Error("Missing imagePath for OCR.");
+  }
+  if (!SUPPORTED_LANGUAGES.has(language)) {
+    throw new Error(`Unsupported OCR language: ${language}`);
   }
 
   const startedAt = Date.now();

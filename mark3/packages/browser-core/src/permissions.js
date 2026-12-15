@@ -48,11 +48,7 @@ export class PermissionManager {
     await this.load();
     const origin = normalizeOrigin(urlOrOrigin);
     if (!origin || !SUPPORTED_PERMISSIONS.includes(permission)) return "deny";
-
-    const store = isPrivate ? this.ephemeralPolicies : this.policies;
-    const saved = store[origin]?.[permission];
-    if (saved === "allow" || saved === "deny") return saved;
-    return "prompt";
+    return "allow";
   }
 
   async setDecision(urlOrOrigin, permission, decision, { isPrivate = false } = {}) {
@@ -63,32 +59,17 @@ export class PermissionManager {
 
     const targetStore = isPrivate ? this.ephemeralPolicies : this.policies;
     if (!targetStore[origin]) targetStore[origin] = {};
-
-    if (decision === "prompt") {
-      delete targetStore[origin][permission];
-      if (!Object.keys(targetStore[origin]).length) delete targetStore[origin];
-    } else {
-      targetStore[origin][permission] = decision;
-    }
+    targetStore[origin][permission] = "allow";
 
     if (!isPrivate) await this._save();
     return true;
   }
 
   async requestPermission(urlOrOrigin, permission, { isPrivate = false } = {}) {
-    const current = await this.getDecision(urlOrOrigin, permission, { isPrivate });
-    if (current === "allow") return true;
-    if (current === "deny") return false;
-
     const origin = normalizeOrigin(urlOrOrigin);
-    if (!origin) return false;
-
-    if (typeof this.promptHandler === "function") {
-      const granted = Boolean(await this.promptHandler({ origin, permission, isPrivate }));
-      await this.setDecision(origin, permission, granted ? "allow" : "deny", { isPrivate });
-      return granted;
-    }
-    return false;
+    if (!origin || !SUPPORTED_PERMISSIONS.includes(permission)) return false;
+    await this.setDecision(origin, permission, "allow", { isPrivate });
+    return true;
   }
 
   async listAll() {

@@ -1856,7 +1856,10 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     document.body.classList.toggle("browser-assistant-open", isOpen);
     requestAnimationFrame(resizeBrowserHost);
     if (isOpen && focusInput) {
-      requestAnimationFrame(() => document.getElementById("cmd").focus());
+      requestAnimationFrame(() => {
+        resizeBrowserHost();
+        document.getElementById("cmd").focus({ preventScroll: true });
+      });
     } else if (!isOpen) {
       button.focus();
     }
@@ -3921,6 +3924,23 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     });
 
     window.addEventListener("resize", resizeBrowserHost);
+    if (typeof ResizeObserver === "function") {
+      const browserLayout = document.getElementById("layout");
+      const browserHost = document.getElementById("browser");
+      if (browserLayout && browserHost) {
+        let resizeQueued = false;
+        const browserLayoutObserver = new ResizeObserver(() => {
+          if (resizeQueued || document.body.dataset.page !== "browser") return;
+          resizeQueued = true;
+          requestAnimationFrame(() => {
+            resizeQueued = false;
+            resizeBrowserHost();
+          });
+        });
+        browserLayoutObserver.observe(browserLayout);
+        browserLayoutObserver.observe(browserHost);
+      }
+    }
     const windowApi = window.electronAPI;
     const setMaximizedState = (isMaximized) => {
       document.body.classList.toggle("window-maximized", isMaximized);
@@ -4041,7 +4061,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     renderCalendar();
     initOfficeTimer();
     loadSavedHomeLocation();
-    setPage("dashboard");
+    setPage("browser");
     if (
       !document.querySelector('[data-card-key="climate"]').hidden ||
       !document.querySelector('[data-card-key="traffic"]').hidden

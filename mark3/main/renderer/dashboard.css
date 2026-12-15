@@ -2151,8 +2151,8 @@ body[data-theme="dark"] .quick-icon-dark {
 
 #browser {
   position: relative;
-  flex: 1;
-  width: 100%;
+  flex: 1 1 0;
+  width: auto;
   min-width: 0;
   min-height: 0;
 }
@@ -2179,6 +2179,8 @@ body[data-theme="dark"] .quick-icon-dark {
 }
 
 .browser-assistant-panel {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 0 0 clamp(320px, 32vw, 390px);
   flex-direction: column;
@@ -2294,6 +2296,10 @@ body[data-theme="dark"] .quick-icon-dark {
   margin-bottom: 6px;
 }
 
+.statusBlock[hidden] {
+  display: none;
+}
+
 .statusBlock img {
   flex: 0 0 20px;
   width: 20px;
@@ -2336,6 +2342,149 @@ body[data-theme="dark"] .quick-icon-dark {
   padding: 14px 2px 6px;
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+.agent-task-card {
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+
+.agent-task-heading {
+  margin: 0 0 6px;
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.agent-task-request {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.agent-task-progress,
+.agent-task-result {
+  margin: 8px 0 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.agent-task-steps {
+  margin: 8px 0 0;
+  padding-left: 0;
+  list-style: none;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.agent-task-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+
+.agent-task-steps li::before {
+  flex: 0 0 14px;
+  color: var(--color-muted);
+  content: "⏸";
+  text-align: center;
+}
+
+.agent-task-steps li[data-state="complete"]::before {
+  color: #16803c;
+  content: "✓";
+  font-weight: 700;
+}
+
+.agent-task-steps li[data-state="failed"]::before {
+  color: #b42318;
+  content: "×";
+  font-weight: 700;
+}
+
+.agent-task-steps li[data-state="info"]::before {
+  content: "·";
+  font-weight: 700;
+}
+
+.agent-task-steps li + li {
+  margin-top: 4px;
+}
+
+.agent-task-error {
+  color: #b42318;
+}
+
+.payment-approval-panel {
+  flex: 0 0 auto;
+  margin: 0 2px 8px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, #d98b16 48%, var(--color-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, #d98b16 8%, var(--color-surface));
+}
+
+.payment-approval-panel[hidden] {
+  display: none !important;
+}
+
+.payment-approval-panel h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.payment-approval-panel p {
+  margin: 6px 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.payment-approval-panel dl {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  font-size: 11px;
+}
+
+.payment-approval-panel dl > div {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.payment-approval-panel dt {
+  color: var(--color-muted);
+}
+
+.payment-approval-panel dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.payment-approval-panel .payment-approval-warning {
+  color: #9a5d00;
+}
+
+.payment-approval-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.payment-approval-controls button {
+  min-height: 34px;
+  padding: 7px 10px;
+  font-size: 11px;
 }
 
 .agent-action-detail {
@@ -2496,6 +2645,25 @@ webview {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 2px
     color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+
+#assistantLiveView .cmd-box textarea {
+  padding-right: 120px;
+}
+
+#stopAgentTaskBtn {
+  position: absolute;
+  right: 44px;
+  bottom: 8px;
+  z-index: 1;
+  min-width: 64px;
+  min-height: 30px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+#stopAgentTaskBtn[hidden] {
+  display: none !important;
 }
 
 .assistant-panel-toolbar {
@@ -5319,9 +5487,9 @@ body[data-platform="capacitor"] .app-shell {
 
 .architecture-flow {
   display: grid;
-  grid-template-columns: repeat(5, minmax(155px, 1fr));
+  grid-template-columns: repeat(6, minmax(150px, 1fr));
   gap: 18px;
-  min-width: 890px;
+  min-width: 1000px;
   margin: 0;
   padding: 3px 4px 8px;
   list-style: none;
@@ -5330,6 +5498,26 @@ body[data-platform="capacitor"] .app-shell {
 .architecture-flow-step {
   position: relative;
   min-width: 0;
+  border-radius: 12px;
+}
+
+.architecture-flow-step[data-state="active"] .architecture-node,
+.architecture-flow-step[data-state="error"] .architecture-node {
+  border-color: var(--color-secondary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-secondary) 18%, transparent);
+}
+
+.architecture-flow-step[data-state="completed"] .architecture-node {
+  border-color: color-mix(in srgb, var(--color-success) 55%, var(--color-border));
+}
+
+.architecture-flow-step[data-state="error"] .architecture-node {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+
+.architecture-flow-step[data-state="skipped"] {
+  opacity: 0.55;
 }
 
 .architecture-flow-step:not(:last-child)::after {
@@ -5442,6 +5630,57 @@ body[data-platform="capacitor"] .app-shell {
   background: var(--architecture-tint);
   color: var(--color-secondary);
   font-size: 9px;
+}
+
+.architecture-condition-status {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--architecture-tint);
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.architecture-condition-status[data-state="working"] {
+  color: var(--color-secondary);
+}
+
+.architecture-condition-status[data-state="success"] {
+  color: var(--color-success);
+}
+
+.architecture-condition-status[data-state="error"] {
+  color: var(--color-primary);
+}
+
+.architecture-condition-branches {
+  display: grid;
+  gap: 6px;
+}
+
+.architecture-condition-branch {
+  display: grid;
+  grid-template-columns: 35px minmax(0, 1fr);
+  gap: 7px;
+  margin: 0;
+  padding: 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  color: var(--color-muted);
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.architecture-condition-branch strong {
+  color: var(--color-text);
+}
+
+.architecture-condition-branch[data-state="active"] {
+  border-color: var(--color-secondary);
+  background: var(--architecture-tint);
+  color: var(--color-text);
 }
 
 .architecture-diagram-note {

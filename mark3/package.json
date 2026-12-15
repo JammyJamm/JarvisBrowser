@@ -9,8 +9,8 @@
   "scripts": {
     "start": "electron .",
     "backend": "node backend/server.js",
-    "ollama": "ollama serve",
-    "dev": "concurrently -k \"npm run backend\" \"npm start\"",
+    "ollama": "node scripts/ensure-ollama.js",
+    "dev": "concurrently -k \"npm run backend\" \"npm run ollama\" \"npm start\"",
     "test": "node tests/run-all-tests.js",
     "build": "npm run build:ui",
     "build:ui": "npm --workspace=@jarvis/shared-ui run build",
@@ -20,6 +20,8 @@
     "mobile:sync": "npm --workspace=@jarvis/mobile run cap:sync"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@playwright/mcp": "^0.0.75",
     "cors": "^2.8.6",
     "express": "^5.1.0",
     "firebase": "^12.18.0",

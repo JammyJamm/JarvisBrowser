@@ -414,11 +414,9 @@ class TabManager {
     return this.switchTab(ids[nextIdx]);
   }
 
-  async navigateActive(url) {
-    const contents = this.getActiveWebContents();
-    if (!contents) throw new Error("No active web page available");
+  normalizeAndValidateNavigationUrl(url) {
     let target = String(url || "").trim();
-    if (!target) return false;
+    if (!target) return "";
     if (!target.startsWith("http://") && !target.startsWith("https://") && !target.startsWith("file://")) {
       if (target.includes(".") && !target.includes(" ")) {
         target = "https://" + target;
@@ -442,6 +440,14 @@ class TabManager {
         if (err.message.startsWith("Blocked by Safe Browsing")) throw err;
       }
     }
+    return target;
+  }
+
+  async navigateActive(url) {
+    const contents = this.getActiveWebContents();
+    if (!contents) throw new Error("No active web page available");
+    const target = this.normalizeAndValidateNavigationUrl(url);
+    if (!target) return false;
     await contents.loadURL(target);
     return true;
   }

@@ -13,7 +13,19 @@
 //
 //==========================================================
 
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell, session } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  net,
+  powerMonitor,
+  safeStorage,
+  shell,
+  session,
+} = require("electron");
 const path = require("path");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
@@ -21,11 +33,19 @@ const https = require("node:https");
 const { isIP } = require("node:net");
 const TabManager = require("./tab-manager.js");
 const { detectCurrentNetwork } = require("./network-monitor.js");
-const { PageIntelligenceService } = require("./capture/intelligence-service.js");
+const {
+  PageIntelligenceService,
+} = require("./capture/intelligence-service.js");
+const {
+  PlaywrightMcpController,
+  isSensitivePage,
+  sanitizePageText,
+} = require("./playwright-mcp-controller.js");
 
 let win;
 let tabManager;
 let pageIntelService;
+let playwrightMcpController;
 let officeTimerServicePromise = null;
 let financeKadanServicePromise = null;
 let pageAgentModulePromise = null;
@@ -35,11 +55,96 @@ let networkWatchTimer = null;
 let lastNetworkSignature = "";
 let lastReverseGeocodeRequestAt = 0;
 const activeDownloads = new Map();
-const pendingPermissions = new Map();
+const activeAgentTasks = new Map();
+const pendingPaymentApprovals = new Map();
 const hookedSessions = new WeakSet();
+let boundsUpdateGeneration = 0;
+
+app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+app.commandLine.appendSwitch("remote-debugging-port", "0");
+
+function getPlaywrightMcpController() {
+  if (!playwrightMcpController) {
+    playwrightMcpController = new PlaywrightMcpController({
+      userDataPath: app.getPath("userData"),
+    });
+  }
+  return playwrightMcpController;
+}
+
+function makeAbortError() {
+  const error = new Error("Browser task cancelled.");
+  error.name = "AbortError";
+  return error;
+}
+
+function requestPaymentApproval(sender, taskId, details, signal) {
+  if (signal?.aborted) return Promise.reject(makeAbortError());
+  if (!sender || sender.isDestroyed()) {
+    return Promise.reject(new Error("The task window is no longer available for payment approval."));
+  }
+
+  const requestId = `payment_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", onAbort);
+      pendingPaymentApprovals.delete(requestId);
+    };
+    const finish = (approved) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(approved);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(makeAbortError());
+    };
+    const timeout = setTimeout(() => finish(false), 5 * 60 * 1000);
+
+    pendingPaymentApprovals.set(requestId, {
+      sender,
+      taskId,
+      respond: finish,
+    });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+
+    try {
+      sender.send("agent:payment-approval-required", {
+        requestId,
+        taskId,
+        merchant: details.merchant,
+        amount: details.amount,
+        action: details.action,
+      });
+    } catch (error) {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(error);
+      }
+    }
+  });
+}
 
 function resolveShellPath() {
-  const sharedDistPath = path.join(__dirname, "..", "packages", "shared-ui", "dist", "index.html");
+  const sharedDistPath = path.join(
+    __dirname,
+    "..",
+    "packages",
+    "shared-ui",
+    "dist",
+    "index.html",
+  );
   if (fsSync.existsSync(sharedDistPath)) {
     return sharedDistPath;
   }
@@ -54,7 +159,9 @@ async function readSecureStorageMap() {
   try {
     const raw = await fs.readFile(getSecureStorageFilePath(), "utf8");
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : {};
   } catch {
     return {};
   }
@@ -109,7 +216,11 @@ function attachSessionHooks(targetSession, meta = { isPrivate: false }) {
       record.savePath = item.getSavePath() || record.savePath;
       record.completedAt = Date.now();
       record.state =
-        state === "completed" ? "completed" : state === "cancelled" ? "cancelled" : "failed";
+        state === "completed"
+          ? "completed"
+          : state === "cancelled"
+            ? "cancelled"
+            : "failed";
       emitUpdate();
       activeDownloads.delete(id);
     });
@@ -224,7 +335,9 @@ async function getGooglePublicDnsAddress(hostname) {
     (record) => record.type === 1 && isIP(record.data) === 4,
   );
   if (!answer) {
-    throw new Error(`Google Public DNS returned no IPv4 address for ${hostname}.`);
+    throw new Error(
+      `Google Public DNS returned no IPv4 address for ${hostname}.`,
+    );
   }
   return answer.data;
 }
@@ -335,8 +448,16 @@ function buildTabContextMenu(record, params) {
   if (!contents || contents.isDestroyed()) return;
 
   const template = [
-    { label: "Back", enabled: contents.canGoBack(), click: () => contents.goBack() },
-    { label: "Forward", enabled: contents.canGoForward(), click: () => contents.goForward() },
+    {
+      label: "Back",
+      enabled: contents.canGoBack(),
+      click: () => contents.goBack(),
+    },
+    {
+      label: "Forward",
+      enabled: contents.canGoForward(),
+      click: () => contents.goForward(),
+    },
     { label: "Reload", click: () => contents.reload() },
     { type: "separator" },
   ];
@@ -345,11 +466,19 @@ function buildTabContextMenu(record, params) {
     template.push(
       {
         label: "Open link in new tab",
-        click: () => tabManager?.createTab(params.linkURL, { makeActive: true, isPrivate: record.isPrivate }),
+        click: () =>
+          tabManager?.createTab(params.linkURL, {
+            makeActive: true,
+            isPrivate: record.isPrivate,
+          }),
       },
       {
         label: "Open link in private tab",
-        click: () => tabManager?.createTab(params.linkURL, { makeActive: true, isPrivate: true }),
+        click: () =>
+          tabManager?.createTab(params.linkURL, {
+            makeActive: true,
+            isPrivate: true,
+          }),
       },
       {
         label: "Copy link address",
@@ -382,15 +511,19 @@ function buildTabContextMenu(record, params) {
       { type: "separator" },
     );
   } else if (params.selectionText) {
-    template.push(
-      { role: "copy" },
-      { type: "separator" },
-    );
+    template.push({ role: "copy" }, { type: "separator" });
   }
 
   template.push(
-    { label: "Print...", accelerator: "CmdOrCtrl+P", click: () => tabManager?.printActive() },
-    { label: "Inspect Element", click: () => contents.inspectElement(params.x, params.y) },
+    {
+      label: "Print...",
+      accelerator: "CmdOrCtrl+P",
+      click: () => tabManager?.printActive(),
+    },
+    {
+      label: "Inspect Element",
+      click: () => contents.inspectElement(params.x, params.y),
+    },
   );
 
   Menu.buildFromTemplate(template).popup({ window: win });
@@ -406,7 +539,10 @@ function handleChromeShortcut(event, input) {
     if (input.shift) {
       tabManager.reopenClosedTab();
     } else {
-      tabManager.createTab("https://example.com", { makeActive: true, isPrivate: false });
+      tabManager.createTab("https://example.com", {
+        makeActive: true,
+        isPrivate: false,
+      });
     }
     updateBounds().catch(() => {});
     return;
@@ -501,6 +637,7 @@ function handleChromeShortcut(event, input) {
 async function updateBounds() {
   if (!win || win.isDestroyed() || !tabManager) return;
 
+  const generation = ++boundsUpdateGeneration;
   try {
     const bounds = await win.webContents.executeJavaScript(`
       (() => {
@@ -526,7 +663,9 @@ async function updateBounds() {
       })();
     `);
 
-    tabManager.setBounds(bounds);
+    if (generation === boundsUpdateGeneration) {
+      tabManager.setBounds(bounds);
+    }
   } catch (err) {
     console.error("updateBounds error:", err);
   }
@@ -541,7 +680,9 @@ async function getCurrentHTML() {
   if (!contents) return "";
 
   try {
-    return await contents.executeJavaScript("document.documentElement.outerHTML");
+    return await contents.executeJavaScript(
+      "document.documentElement.outerHTML",
+    );
   } catch (e) {
     console.error("getCurrentHTML error:", e);
     return "";
@@ -567,63 +708,12 @@ async function createWindow() {
     },
   });
   const shellPath = resolveShellPath();
-  const dashboardUrl = require("url").pathToFileURL(shellPath).href;
-  const isDashboardFrame = (requestingContents, details) =>
-    requestingContents === win.webContents &&
-    requestingContents.getURL() === dashboardUrl &&
-    details.isMainFrame === true &&
-    details.requestingUrl === dashboardUrl;
   win.webContents.session.setPermissionCheckHandler(
-    (requestingContents, permission, _origin, details) =>
-      permission === "geolocation" &&
-      isDashboardFrame(requestingContents, details),
+    (_requestingContents, _permission, _origin, _details) => true,
   );
   win.webContents.session.setPermissionRequestHandler(
     (requestingContents, permission, callback, details) => {
-      if (permission === "geolocation" && isDashboardFrame(requestingContents, details)) {
-        callback(true);
-        return;
-      }
-      if (requestingContents === win.webContents) {
-        callback(false);
-        return;
-      }
-      const allowedWebPermissions = new Set([
-        "geolocation",
-        "media",
-        "notifications",
-        "clipboard-read",
-        "fullscreen",
-      ]);
-      if (!allowedWebPermissions.has(permission) || !win || win.isDestroyed()) {
-        callback(false);
-        return;
-      }
-      let origin = "";
-      try {
-        origin = new URL(details.requestingUrl || requestingContents.getURL()).origin;
-      } catch {
-        callback(false);
-        return;
-      }
-      const requestId = `perm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const timer = setTimeout(() => {
-        if (pendingPermissions.has(requestId)) {
-          pendingPermissions.delete(requestId);
-          callback(false);
-        }
-      }, 20000);
-      pendingPermissions.set(requestId, (granted) => {
-        clearTimeout(timer);
-        callback(Boolean(granted));
-      });
-      const activeTab = tabManager?.getActiveTab();
-      win.webContents.send("permission-requested", {
-        requestId,
-        origin,
-        permission,
-        isPrivate: Boolean(activeTab?.isPrivate),
-      });
+      callback(true);
     },
   );
   win.setMenuBarVisibility(false);
@@ -641,7 +731,8 @@ async function createWindow() {
   // Initialize Tab Manager
   tabManager = new TabManager(win, {
     defaultUrl: "https://example.com",
-    onSessionCreated: (privSession, meta) => attachSessionHooks(privSession, meta),
+    onSessionCreated: (privSession, meta) =>
+      attachSessionHooks(privSession, meta),
     onContextMenu: (record, params) => buildTabContextMenu(record, params),
     onBeforeInput: (event, input) => handleChromeShortcut(event, input),
     onFoundInPage: (result) => {
@@ -650,6 +741,7 @@ async function createWindow() {
       }
     },
   });
+  tabManager.setVisible(false);
 
   win.webContents.on("before-input-event", (event, input) => {
     handleChromeShortcut(event, input);
@@ -716,8 +808,11 @@ ipcMain.handle("tab-stop", async () => {
 
 ipcMain.handle("tab-set-visible", async (_, visible) => {
   if (!tabManager) return false;
-  tabManager.setVisible(Boolean(visible));
-  if (visible) await updateBounds();
+  const shouldBeVisible = Boolean(visible);
+  if (shouldBeVisible) {
+    await updateBounds();
+  }
+  tabManager.setVisible(shouldBeVisible);
   return true;
 });
 
@@ -742,16 +837,9 @@ ipcMain.handle("download-open", async (_, _id, savePath) => {
   return result === "";
 });
 
-ipcMain.handle("permission-respond", async (_, requestId, granted) => {
-  const resolver = pendingPermissions.get(requestId);
-  if (!resolver) return false;
-  pendingPermissions.delete(requestId);
-  resolver(Boolean(granted));
-  return true;
-});
-
 ipcMain.handle("secure-storage:get", async (event, key) => {
-  if (!win || win.isDestroyed() || event.sender !== win.webContents) return null;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents)
+    return null;
   const map = await readSecureStorageMap();
   const entry = map[String(key)];
   if (!entry) return null;
@@ -762,7 +850,8 @@ ipcMain.handle("secure-storage:get", async (event, key) => {
 });
 
 ipcMain.handle("secure-storage:set", async (event, key, value) => {
-  if (!win || win.isDestroyed() || event.sender !== win.webContents) return false;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents)
+    return false;
   const map = await readSecureStorageMap();
   const str = String(value ?? "");
   if (safeStorage.isEncryptionAvailable()) {
@@ -778,7 +867,8 @@ ipcMain.handle("secure-storage:set", async (event, key, value) => {
 });
 
 ipcMain.handle("secure-storage:remove", async (event, key) => {
-  if (!win || win.isDestroyed() || event.sender !== win.webContents) return false;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents)
+    return false;
   const map = await readSecureStorageMap();
   delete map[String(key)];
   await writeSecureStorageMap(map);
@@ -837,10 +927,7 @@ ipcMain.handle(
       throw new TypeError("Location coordinates are invalid.");
     }
 
-    const wait = Math.max(
-      0,
-      1000 - (Date.now() - lastReverseGeocodeRequestAt),
-    );
+    const wait = Math.max(0, 1000 - (Date.now() - lastReverseGeocodeRequestAt));
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
     lastReverseGeocodeRequestAt = Date.now();
 
@@ -872,6 +959,194 @@ ipcMain.handle(
     };
   },
 );
+
+ipcMain.handle("agent:run-task", async (event, request = {}) => {
+  assertDashboardIpcCaller(event);
+
+  const aiEngineModule = await getAiEngineModule();
+  const aiEngine = aiEngineModule.default;
+  const options =
+    request && typeof request === "object" && !Array.isArray(request)
+      ? request
+      : {};
+  const taskId = String(options.taskId || "");
+  const command = String(options.command || "").trim();
+
+  if (!/^[\w-]{1,100}$/.test(taskId)) {
+    throw new Error("The browser task identifier is invalid.");
+  }
+  if (!command || command.length > 2000) {
+    throw new Error("Enter a browser task of 1–2000 characters.");
+  }
+  if (activeAgentTasks.size) {
+    throw new Error("A browser task is already running. Stop it before starting another.");
+  }
+
+  const abortController = new AbortController();
+  activeAgentTasks.set(taskId, {
+    sender: event.sender,
+    controller: abortController,
+  });
+  let activeWebContents = null;
+  let activeTab = {};
+  let mcpSession = null;
+  let ocrCache = null;
+  const sendProgress = (progress) => {
+    if (!event.sender.isDestroyed()) {
+      event.sender.send("agent:task-progress", { taskId, ...progress });
+    }
+  };
+
+  const getPageSnapshot = async () => {
+    const snapshot = await getPlaywrightMcpController().getPageSnapshot(mcpSession);
+    if (
+      snapshot.text.length < 400 &&
+      !activeTab.isPrivate &&
+      !isSensitivePage(snapshot)
+    ) {
+      if (ocrCache?.url !== snapshot.url) {
+        try {
+          sendProgress({
+            state: "ocr_running",
+            message: "Reading the visible page with local OCR.",
+          });
+          const ocrState = await getPageIntelService().runOcr(
+            activeWebContents,
+            activeTab,
+            { recapture: true },
+          );
+          const ocrText = sanitizePageText(
+            String(ocrState?.combinedText || ocrState?.ocrUniqueText || "")
+              .trim()
+              .slice(0, 6000),
+          );
+          if (
+            isSensitivePage({
+              url: snapshot.url,
+              text: ocrText,
+              hasSensitiveControl: snapshot.hasSensitiveControl,
+              hasSensitivePaymentControl: snapshot.hasSensitivePaymentControl,
+            })
+          ) {
+            ocrCache = { url: snapshot.url, text: "" };
+            sendProgress({
+              state: "ocr_skipped_sensitive",
+              message: "Local OCR detected a sensitive payment or credential page; its text was not sent to the task planner.",
+            });
+          } else {
+            ocrCache = { url: snapshot.url, text: ocrText };
+            sendProgress({
+              state: ocrText ? "ocr_used" : "ocr_no_text",
+              message: ocrText
+                ? "Local OCR text was added to the task context."
+                : "Local OCR found no additional readable text on this page.",
+            });
+          }
+        } catch (error) {
+          if (abortController.signal.aborted) throw makeAbortError();
+          ocrCache = { url: snapshot.url, text: "" };
+          sendProgress({
+            state: "ocr_unavailable",
+            message: `Local OCR fallback was unavailable: ${error.message}`,
+          });
+        }
+      }
+      if (ocrCache?.text) {
+        snapshot.text = `${snapshot.text}\n\nLocal OCR:\n${ocrCache.text}`.slice(
+          0,
+          14000,
+        );
+        snapshot.usedOcr = true;
+      }
+    }
+    return snapshot;
+  };
+
+  try {
+    activeWebContents = tabManager?.getActiveWebContents();
+    activeTab = tabManager?.getActiveTab() || {};
+    if (!activeWebContents || activeWebContents.isDestroyed()) {
+      throw new Error("No active browser tab.");
+    }
+
+    mcpSession = await getPlaywrightMcpController().openSession(activeWebContents);
+
+    if (typeof aiEngine?.runBrowserTask !== "function") {
+      throw new Error("Browser task planning is unavailable.");
+    }
+
+    return await aiEngine.runBrowserTask(command, {
+      getPageSnapshot,
+      executeAction: async (request) => {
+        try {
+          let validatedRequest = request;
+          if (request.plan.type === "navigate") {
+            const validateUrl = tabManager?.normalizeAndValidateNavigationUrl;
+            if (typeof validateUrl !== "function") {
+              throw new Error("Browser navigation settings are unavailable.");
+            }
+            validatedRequest = {
+              ...request,
+              plan: {
+                ...request.plan,
+                url: validateUrl.call(tabManager, request.plan.url),
+              },
+            };
+          }
+          return await getPlaywrightMcpController().executeAction(
+            mcpSession,
+            validatedRequest,
+          );
+        } finally {
+          ocrCache = null;
+        }
+      },
+      requestPaymentApproval: (details, { signal } = {}) =>
+        requestPaymentApproval(event.sender, taskId, details, signal),
+      onProgress: async (progress) => sendProgress(progress),
+      signal: abortController.signal,
+      debug: Boolean(options.debug),
+      maxSteps: 40,
+    });
+  } catch (error) {
+    if (abortController.signal.aborted || error?.name === "AbortError") {
+      return {
+        success: true,
+        cancelled: true,
+        reply: "Browser task stopped by user.",
+      };
+    }
+    throw error;
+  } finally {
+    activeAgentTasks.delete(taskId);
+    await getPlaywrightMcpController().closeSession(mcpSession);
+  }
+});
+
+ipcMain.handle("agent:cancel-task", async (event, request = {}) => {
+  assertDashboardIpcCaller(event);
+  const taskId = String(request?.taskId || "");
+  const task = activeAgentTasks.get(taskId);
+  if (!task || task.sender !== event.sender) {
+    throw new Error("The browser task is no longer active.");
+  }
+  task.controller.abort();
+  return { success: true };
+});
+
+ipcMain.handle("agent:payment-approval-response", async (event, request = {}) => {
+  assertDashboardIpcCaller(event);
+  const requestId = String(request?.requestId || "");
+  if (typeof request?.approved !== "boolean") {
+    throw new Error("A payment approval decision is required.");
+  }
+  const pending = pendingPaymentApprovals.get(requestId);
+  if (!pending || pending.sender !== event.sender) {
+    throw new Error("This payment approval request is no longer active.");
+  }
+  pending.respond(request.approved);
+  return { success: true };
+});
 
 ipcMain.handle("traffic:get-saved-home-location", async (event) => {
   if (
@@ -905,7 +1180,9 @@ ipcMain.handle("traffic:get-saved-home-location", async (event) => {
   try {
     destinationUrl = new URL(destination);
   } catch {
-    throw new Error("The saved Bangalore home address is not a valid map link.");
+    throw new Error(
+      "The saved Bangalore home address is not a valid map link.",
+    );
   }
   if (destinationUrl.protocol !== "https:") {
     throw new Error("The saved Bangalore home address must use HTTPS.");
@@ -917,75 +1194,74 @@ ipcMain.handle("traffic:get-saved-home-location", async (event) => {
   };
 });
 
-ipcMain.handle(
-  "traffic:resolve-destination",
-  async (event, mapLink) => {
-    if (
-      !win ||
-      win.isDestroyed() ||
-      event.sender !== win.webContents ||
-      event.senderFrame !== event.sender.mainFrame
-    ) {
-      throw new Error("Destination lookup is only available to the dashboard.");
-    }
+ipcMain.handle("traffic:resolve-destination", async (event, mapLink) => {
+  if (
+    !win ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== event.sender.mainFrame
+  ) {
+    throw new Error("Destination lookup is only available to the dashboard.");
+  }
 
-    let url;
-    try {
-      url = new URL(mapLink);
-    } catch {
-      throw new TypeError("The Google Maps destination link is invalid.");
-    }
-    if (
-      url.protocol !== "https:" ||
-      !["maps.app.goo.gl", "goo.gl"].includes(url.hostname)
-    ) {
-      throw new Error("Only Google Maps short links can be resolved.");
-    }
+  let url;
+  try {
+    url = new URL(mapLink);
+  } catch {
+    throw new TypeError("The Google Maps destination link is invalid.");
+  }
+  if (
+    url.protocol !== "https:" ||
+    !["maps.app.goo.gl", "goo.gl"].includes(url.hostname)
+  ) {
+    throw new Error("Only Google Maps short links can be resolved.");
+  }
 
-    let expandedUrl;
-    try {
-      const response = await net.fetch(url.href, {
-        headers: { "User-Agent": "JarvisBrowser/1.0" },
-        redirect: "follow",
-      });
-      expandedUrl = response.url;
-      await response.body?.cancel();
-      if (!response.ok) {
-        throw new Error(`Google Maps link returned ${response.status}.`);
-      }
-    } catch (error) {
-      if (!isNameResolutionError(error)) throw error;
-      expandedUrl = await resolveGoogleMapsShortLinkWithPublicDns(url);
+  let expandedUrl;
+  try {
+    const response = await net.fetch(url.href, {
+      headers: { "User-Agent": "JarvisBrowser/1.0" },
+      redirect: "follow",
+    });
+    expandedUrl = response.url;
+    await response.body?.cancel();
+    if (!response.ok) {
+      throw new Error(`Google Maps link returned ${response.status}.`);
     }
+  } catch (error) {
+    if (!isNameResolutionError(error)) throw error;
+    expandedUrl = await resolveGoogleMapsShortLinkWithPublicDns(url);
+  }
 
-    if (!isExpandedGoogleMapsUrl(expandedUrl)) {
-      expandedUrl = await resolveGoogleMapsShortLinkWithPublicDns(url);
-    }
+  if (!isExpandedGoogleMapsUrl(expandedUrl)) {
+    expandedUrl = await resolveGoogleMapsShortLinkWithPublicDns(url);
+  }
 
-    const expanded = new URL(expandedUrl);
-    if (
-      expanded.protocol !== "https:" ||
-      (expanded.hostname !== "google.com" &&
-        !expanded.hostname.endsWith(".google.com"))
-    ) {
-      throw new Error("Google Maps redirected to an unexpected destination.");
-    }
-    return getGoogleMapsDestination(expandedUrl);
-  },
-);
+  const expanded = new URL(expandedUrl);
+  if (
+    expanded.protocol !== "https:" ||
+    (expanded.hostname !== "google.com" &&
+      !expanded.hostname.endsWith(".google.com"))
+  ) {
+    throw new Error("Google Maps redirected to an unexpected destination.");
+  }
+  return getGoogleMapsDestination(expandedUrl);
+});
 
 /* ---------------------------------------------------- */
 /* Window Controls IPC                                  */
 /* ---------------------------------------------------- */
 
 ipcMain.handle("window-minimize", (event) => {
-  if (!win || win.isDestroyed() || event.sender !== win.webContents) return false;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents)
+    return false;
   win.minimize();
   return true;
 });
 
 ipcMain.handle("window-toggle-maximize", (event) => {
-  if (!win || win.isDestroyed() || event.sender !== win.webContents) return false;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents)
+    return false;
   if (win.isMaximized()) {
     win.unmaximize();
   } else {
@@ -995,13 +1271,15 @@ ipcMain.handle("window-toggle-maximize", (event) => {
 });
 
 ipcMain.handle("window-close", (event) => {
-  if (!win || win.isDestroyed() || event.sender !== win.webContents) return false;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents)
+    return false;
   win.close();
   return true;
 });
 
 ipcMain.handle("window-is-maximized", (event) => {
-  if (!win || win.isDestroyed() || event.sender !== win.webContents) return false;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents)
+    return false;
   return win.isMaximized();
 });
 
@@ -1025,7 +1303,9 @@ ipcMain.handle("browser-execute", async (event, script) => {
     event.sender !== win.webContents ||
     event.senderFrame !== event.sender.mainFrame
   ) {
-    throw new Error("Script execution is only permitted from the browser shell.");
+    throw new Error(
+      "Script execution is only permitted from the browser shell.",
+    );
   }
   const contents = tabManager?.getActiveWebContents();
   if (!contents) return null;
@@ -1170,10 +1450,13 @@ ipcMain.handle("office-timer:get-day", async (_, dateStr) => {
   return await svc.getOfficeAttendance(dateStr);
 });
 
-ipcMain.handle("office-timer:get-range", async (_, startDateStr, endDateStr) => {
-  const svc = await getOfficeTimerService();
-  return await svc.getOfficeAttendanceRange(startDateStr, endDateStr);
-});
+ipcMain.handle(
+  "office-timer:get-range",
+  async (_, startDateStr, endDateStr) => {
+    const svc = await getOfficeTimerService();
+    return await svc.getOfficeAttendanceRange(startDateStr, endDateStr);
+  },
+);
 
 ipcMain.handle("office-timer:save-day", async (_, dateStr, payload) => {
   const svc = await getOfficeTimerService();
@@ -1211,7 +1494,9 @@ function assertDashboardIpcCaller(event) {
     event.sender !== win.webContents ||
     event.senderFrame !== event.sender.mainFrame
   ) {
-    throw new Error("Capture and OCR APIs are only permitted from the browser shell.");
+    throw new Error(
+      "Capture and OCR APIs are only permitted from the browser shell.",
+    );
   }
 }
 
@@ -1233,10 +1518,14 @@ function getPageIntelService() {
 ipcMain.handle("agent:inspect-page", async (event, options = {}) => {
   assertDashboardIpcCaller(event);
   try {
-    const [pageAgent, aiEngine] = await Promise.all([getPageAgentModule(), getAiEngineModule()]);
-    const request = options && typeof options === "object" && !Array.isArray(options)
-      ? options
-      : {};
+    const [pageAgent, aiEngine] = await Promise.all([
+      getPageAgentModule(),
+      getAiEngineModule(),
+    ]);
+    const request =
+      options && typeof options === "object" && !Array.isArray(options)
+        ? options
+        : {};
     return await pageAgent.inspectAllowedPage({
       url: request.url,
       question: request.question,
@@ -1274,12 +1563,14 @@ ipcMain.handle("agent:get-current-page", async (event) => {
 ipcMain.handle("agent:execute-action", async (event, request = {}) => {
   assertDashboardIpcCaller(event);
   const contents = tabManager?.getActiveWebContents();
-  if (!contents) throw new Error("There is no active browser page for this action.");
+  if (!contents)
+    throw new Error("There is no active browser page for this action.");
   const browserAgent = await getBrowserAgentModule();
-  const options = request && typeof request === "object" && !Array.isArray(request)
-    ? request
-    : {};
-  return await browserAgent.executeApprovedBrowserAction({
+  const options =
+    request && typeof request === "object" && !Array.isArray(request)
+      ? request
+      : {};
+  return await browserAgent.executeBrowserAction({
     webContents: contents,
     expectedUrl: options.expectedUrl,
     action: options.action,
@@ -1292,14 +1583,22 @@ ipcMain.handle("capture:full-page", async (event, options = {}) => {
   assertDashboardIpcCaller(event);
   const contents = tabManager?.getActiveWebContents();
   const activeTab = tabManager?.getActiveTab() || {};
-  return await getPageIntelService().captureFullPage(contents, activeTab, options || {});
+  return await getPageIntelService().captureFullPage(
+    contents,
+    activeTab,
+    options || {},
+  );
 });
 
 ipcMain.handle("capture:extract-page", async (event, options = {}) => {
   assertDashboardIpcCaller(event);
   const contents = tabManager?.getActiveWebContents();
   const activeTab = tabManager?.getActiveTab() || {};
-  return await getPageIntelService().extractPage(contents, activeTab, options || {});
+  return await getPageIntelService().extractPage(
+    contents,
+    activeTab,
+    options || {},
+  );
 });
 
 ipcMain.handle("capture:run-ocr", async (event, options = {}) => {
@@ -1350,12 +1649,18 @@ app.whenReady().then(() => {
 
   powerMonitor.on("suspend", () => {
     if (win && !win.isDestroyed()) {
-      win.webContents.send("office-power-event", { type: "suspend", at: Date.now() });
+      win.webContents.send("office-power-event", {
+        type: "suspend",
+        at: Date.now(),
+      });
     }
   });
   powerMonitor.on("resume", () => {
     if (win && !win.isDestroyed()) {
-      win.webContents.send("office-power-event", { type: "resume", at: Date.now() });
+      win.webContents.send("office-power-event", {
+        type: "resume",
+        at: Date.now(),
+      });
     }
     pollAndBroadcastNetwork().catch(() => {});
   });

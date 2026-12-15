@@ -307,9 +307,9 @@ class PageIntelligenceService {
     }
 
     const job = this.createJob("extract");
-    const pageIntel = await getPageIntelligence();
 
     try {
+      const pageIntel = await getPageIntelligence();
       const currentUrl = webContents.getURL() || tabMeta.url || "";
       if (!currentUrl || currentUrl === "about:blank") {
         throw new Error("Cannot extract content from an empty tab.");
@@ -465,16 +465,17 @@ class PageIntelligenceService {
     }
 
     const job = this.createJob("ocr");
-    const pageIntel = await getPageIntelligence();
 
     try {
+      const pageIntel = await getPageIntelligence();
       const currentUrl = webContents.getURL() || tabMeta.url || "";
       if (!currentUrl || currentUrl === "about:blank") {
         throw new Error("Cannot run OCR on an empty tab.");
       }
 
+      const recapture = options.recapture !== false;
       let screenshot =
-        !options.recapture && this.latestState?.url === currentUrl
+        !recapture && this.latestState?.url === currentUrl
           ? this.latestState.screenshot
           : null;
 
@@ -489,11 +490,13 @@ class PageIntelligenceService {
         throw new Error("OCR cancelled.");
       }
 
-      let dom = this.latestState?.url === currentUrl ? this.latestState.dom : null;
+      let dom = !recapture && this.latestState?.url === currentUrl ? this.latestState.dom : null;
       if (!dom && !isPdfUrl(currentUrl)) {
         try {
           dom = await extractDomContent(webContents);
-        } catch {}
+        } catch (error) {
+          console.warn("[PageIntelligence] DOM refresh failed before OCR:", error.message);
+        }
       }
 
       const ocr = await this.runWorkerTask(job.jobId, "ocr", {

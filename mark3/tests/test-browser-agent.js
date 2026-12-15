@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import {
-  executeApprovedBrowserAction,
+  executeBrowserAction,
   getBrowserPageSnapshot,
 } from "../backend/browser-agent.js";
 
@@ -43,7 +43,7 @@ async function main() {
 
     const button = snapshot.elements.find((element) => element.label === "Do thing");
     await assert.rejects(
-      () => executeApprovedBrowserAction({
+      () => executeBrowserAction({
         webContents,
         expectedUrl: "https://stale.test/",
         action: { type: "click" },
@@ -52,7 +52,7 @@ async function main() {
       /active page changed/i,
     );
 
-    const clicked = await executeApprovedBrowserAction({
+    const clicked = await executeBrowserAction({
       webContents,
       expectedUrl: snapshot.url,
       action: { type: "click" },
@@ -62,7 +62,7 @@ async function main() {
     assert.equal(await page.locator("#result").textContent(), "clicked");
 
     const search = snapshot.elements.find((element) => element.placeholder === "Search");
-    const typed = await executeApprovedBrowserAction({
+    const typed = await executeBrowserAction({
       webContents,
       expectedUrl: snapshot.url,
       action: { type: "type", value: "Jarvis test" },
@@ -72,7 +72,7 @@ async function main() {
     assert.equal(await page.locator('input[name="query"]').inputValue(), "Jarvis test");
 
     let navigatedTo = "";
-    await executeApprovedBrowserAction({
+    await executeBrowserAction({
       webContents,
       expectedUrl: snapshot.url,
       action: { type: "navigate", url: "https://owned.test/page" },
@@ -82,7 +82,7 @@ async function main() {
     });
     assert.equal(navigatedTo, "https://owned.test/page");
     await assert.rejects(
-      () => executeApprovedBrowserAction({
+      () => executeBrowserAction({
         webContents,
         expectedUrl: snapshot.url,
         action: { type: "navigate", url: "javascript:alert(1)" },
@@ -91,7 +91,7 @@ async function main() {
       /HTTP or HTTPS/i,
     );
 
-    console.log("Browser agent approval and safe-control tests passed");
+    console.log("Browser agent execution and safe-control tests passed");
   } finally {
     await browser.close();
   }

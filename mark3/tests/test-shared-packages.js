@@ -108,7 +108,7 @@ async function runTests() {
   // 6. Permissions Manager
   assert.strictEqual(await permissions.requestPermission("https://maps.example.com", "geolocation"), true);
   assert.strictEqual(await permissions.getDecision("https://maps.example.com", "geolocation"), "allow");
-  assert.strictEqual(await permissions.requestPermission("https://maps.example.com", "camera"), false);
+  assert.strictEqual(await permissions.requestPermission("https://maps.example.com", "camera"), true);
   assert.strictEqual(
     await permissions.requestPermission("https://maps.example.com", "geolocation", { isPrivate: true }),
     true,

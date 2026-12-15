@@ -24,8 +24,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   reverseGeocode: (latitude, longitude) =>
     ipcRenderer.invoke("location-reverse-geocode", latitude, longitude),
   secureStorageGet: (key) => ipcRenderer.invoke("secure-storage:get", key),
-  secureStorageSet: (key, value) => ipcRenderer.invoke("secure-storage:set", key, value),
-  secureStorageRemove: (key) => ipcRenderer.invoke("secure-storage:remove", key),
+  secureStorageSet: (key, value) =>
+    ipcRenderer.invoke("secure-storage:set", key, value),
+  secureStorageRemove: (key) =>
+    ipcRenderer.invoke("secure-storage:remove", key),
   onWindowMaximized: createEventSubscriber("window-maximized"),
 });
 
@@ -45,10 +47,12 @@ contextBridge.exposeInMainWorld("browserAPI", {
   getTabs: () => ipcRenderer.invoke("tab-list"),
   getActiveTab: () => ipcRenderer.invoke("tab-active"),
   setViewVisible: (visible) => ipcRenderer.invoke("tab-set-visible", visible),
-  applySettings: (settings) => ipcRenderer.invoke("browser-apply-settings", settings),
+  applySettings: (settings) =>
+    ipcRenderer.invoke("browser-apply-settings", settings),
 
   // Chrome Browser Features
-  findInPage: (text, options) => ipcRenderer.invoke("browser-find", text, options),
+  findInPage: (text, options) =>
+    ipcRenderer.invoke("browser-find", text, options),
   stopFindInPage: () => ipcRenderer.invoke("browser-find-stop"),
   stepZoom: (delta) => ipcRenderer.invoke("browser-zoom-step", delta),
   resetZoom: () => ipcRenderer.invoke("browser-zoom-reset"),
@@ -60,9 +64,8 @@ contextBridge.exposeInMainWorld("browserAPI", {
 
   // Downloads & Permissions
   cancelDownload: (id) => ipcRenderer.invoke("download-cancel", id),
-  openDownload: (id, savePath) => ipcRenderer.invoke("download-open", id, savePath),
-  respondPermission: (requestId, granted) =>
-    ipcRenderer.invoke("permission-respond", requestId, granted),
+  openDownload: (id, savePath) =>
+    ipcRenderer.invoke("download-open", id, savePath),
 
   // Page Inspection (read-only DOM extraction)
   getHTML: () => ipcRenderer.invoke("browser-html"),
@@ -97,7 +100,8 @@ contextBridge.exposeInMainWorld("browserAPI", {
 contextBridge.exposeInMainWorld("officeTimerAPI", {
   getNetwork: () => ipcRenderer.invoke("office-timer:get-network"),
   getConfig: () => ipcRenderer.invoke("office-timer:get-config"),
-  saveConfig: (config) => ipcRenderer.invoke("office-timer:save-config", config),
+  saveConfig: (config) =>
+    ipcRenderer.invoke("office-timer:save-config", config),
   getDay: (dateStr) => ipcRenderer.invoke("office-timer:get-day", dateStr),
   getRange: (startDateStr, endDateStr) =>
     ipcRenderer.invoke("office-timer:get-range", startDateStr, endDateStr),
@@ -110,12 +114,14 @@ contextBridge.exposeInMainWorld("officeTimerAPI", {
 contextBridge.exposeInMainWorld("financeKadanAPI", {
   list: () => ipcRenderer.invoke("finance-kadan:list"),
   add: (record) => ipcRenderer.invoke("finance-kadan:add", record),
-  update: (id, record) => ipcRenderer.invoke("finance-kadan:update", id, record),
+  update: (id, record) =>
+    ipcRenderer.invoke("finance-kadan:update", id, record),
   delete: (id) => ipcRenderer.invoke("finance-kadan:delete", id),
 });
 
 contextBridge.exposeInMainWorld("captureAPI", {
-  captureFullPage: (options) => ipcRenderer.invoke("capture:full-page", options),
+  captureFullPage: (options) =>
+    ipcRenderer.invoke("capture:full-page", options),
   extractPage: (options) => ipcRenderer.invoke("capture:extract-page", options),
   runOcr: (options) => ipcRenderer.invoke("capture:run-ocr", options),
   cancelJob: (jobId) => ipcRenderer.invoke("capture:cancel", jobId),
@@ -130,5 +136,18 @@ contextBridge.exposeInMainWorld("captureAPI", {
 contextBridge.exposeInMainWorld("pageAgentAPI", {
   inspectPage: (options) => ipcRenderer.invoke("agent:inspect-page", options),
   getCurrentPage: () => ipcRenderer.invoke("agent:get-current-page"),
-  executeAction: (request) => ipcRenderer.invoke("agent:execute-action", request),
+  executeAction: (request) =>
+    ipcRenderer.invoke("agent:execute-action", request),
+  runTask: (request) => ipcRenderer.invoke("agent:run-task", request),
+  cancelTask: (taskId) =>
+    ipcRenderer.invoke("agent:cancel-task", { taskId }),
+  respondToPaymentApproval: (requestId, approved) =>
+    ipcRenderer.invoke("agent:payment-approval-response", {
+      requestId,
+      approved,
+    }),
+  onTaskProgress: createEventSubscriber("agent:task-progress"),
+  onPaymentApprovalRequired: createEventSubscriber(
+    "agent:payment-approval-required",
+  ),
 });

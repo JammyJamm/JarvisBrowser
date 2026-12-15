@@ -87,7 +87,7 @@ function pageOperation(payload) {
   const element = elementTargets[target.id];
 
   if (!element) {
-    return { success: false, error: "The approved page control is no longer available." };
+    return { success: false, error: "The page control is no longer available." };
   }
 
   if (payload.operation === "click") {
@@ -139,7 +139,7 @@ export async function getBrowserPageSnapshot(webContents) {
   );
 }
 
-export async function executeApprovedBrowserAction({
+export async function executeBrowserAction({
   webContents,
   expectedUrl,
   action,
@@ -179,7 +179,7 @@ export async function executeApprovedBrowserAction({
     throw new Error("Jarvis proposed an unsupported browser action.");
   }
   if (!target || !Number.isInteger(target.id) || target.id < 0 || target.id >= 40) {
-    throw new Error("The approved page control is invalid.");
+    throw new Error("The page control is invalid.");
   }
   if (action.type === "click" && !["link", "button"].includes(target.kind)) {
     throw new Error("Jarvis can only click a visible link or non-submit button.");

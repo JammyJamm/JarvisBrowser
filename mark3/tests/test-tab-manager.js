@@ -120,8 +120,29 @@ function runTabManagerTests() {
   assert.strictEqual(manager.settings.httpsOnlyMode, true);
   console.log("  PASSED");
 
+  // A hidden startup tab must be attached only after its real viewport is known.
+  console.log("Test 7: Hidden startup view bounds");
+  const attachedViews = [];
+  const startupManager = new TabManager({
+    isDestroyed: () => false,
+    contentView: {
+      addChildView: (view) => attachedViews.push(view),
+      removeChildView: () => {},
+    },
+    webContents: { send: () => {} },
+  });
+  startupManager.setVisible(false);
+  startupManager.createTab("https://example.com", true);
+  assert.strictEqual(attachedViews.length, 0);
+  const startupBounds = { x: 200, y: 100, width: 900, height: 500 };
+  startupManager.setBounds(startupBounds);
+  startupManager.setVisible(true);
+  assert.strictEqual(attachedViews.length, 1);
+  assert.deepStrictEqual(attachedViews[0].bounds, startupBounds);
+  console.log("  PASSED");
+
   // Test 7: Reopen closed tab (non-private only), zoom, & relative tab switching
-  console.log("Test 7: Reopen Closed Tab, Zoom, & Safe Browsing");
+  console.log("Test 8: Reopen Closed Tab, Zoom, & Safe Browsing");
   manager.closeTab(privTab.id); // Private tab must NOT be recorded in closedTabs
   assert.strictEqual(
     manager.closedTabs.some((t) => t.url === "https://private.example.com"),
@@ -148,6 +169,18 @@ async function runAsyncChecks() {
   };
   const manager = new TabManager(mockWin, { defaultUrl: "https://example.com" });
   manager.createTab("https://example.com", true);
+  manager.applySettings({ httpsOnlyMode: true });
+  assert.strictEqual(
+    manager.normalizeAndValidateNavigationUrl("http://example.test"),
+    "https://example.test",
+  );
+  assert.throws(
+    () =>
+      manager.normalizeAndValidateNavigationUrl(
+        "https://testsafebrowsing.appspot.com/s/phishing.html",
+      ),
+    /Safe Browsing/i,
+  );
   let blocked = false;
   try {
     await manager.navigateActive("https://testsafebrowsing.appspot.com/s/phishing.html");

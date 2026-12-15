@@ -84,32 +84,232 @@ async function runSmokeTest() {
           records.splice(index, 1);
         },
       };
+      window.__taskRequests = [];
+      window.__paymentApprovals = [];
+      window.__agentTaskProgress = () => {};
+      window.__paymentApprovalRequired = () => {};
+      window.pageAgentAPI = {
+        runTask: (request) => {
+          window.__taskRequests.push(request);
+          if (request.command === "Test payment approval") {
+            window.__paymentApprovalRequired({
+              requestId: "test-payment-approval",
+              taskId: request.taskId,
+              merchant: "shop.example",
+              amount: "$10.00",
+              action: "Pay now",
+            });
+            return new Promise((resolve) => {
+              window.__resolvePaymentApproval = (approved) => resolve({
+                success: true,
+                paymentDeclined: !approved,
+                reply: approved ? "Payment approved." : "Stopped before payment.",
+              });
+            });
+          }
+          return new Promise((resolve) => {
+            window.__resolveTask = resolve;
+          });
+        },
+        cancelTask: async () => {
+          window.__resolveTask({
+            success: true,
+            cancelled: true,
+            reply: "Stopped by user.",
+          });
+          return { success: true };
+        },
+        respondToPaymentApproval: async (_requestId, approved) => {
+          window.__paymentApprovals.push(approved);
+          window.__resolvePaymentApproval(approved);
+          return { success: true };
+        },
+        onTaskProgress: (callback) => {
+          window.__agentTaskProgress = callback;
+          return () => {};
+        },
+        onPaymentApprovalRequired: (callback) => {
+          window.__paymentApprovalRequired = callback;
+          return () => {};
+        },
+      };
     });
 
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => Boolean(window.jarvisCore && window.browserAPI));
 
+    await page.waitForSelector("#browserPage:not([hidden])");
+    assert.strictEqual(await page.locator("#browserAssistantPanel").isHidden(), true);
+    await page.locator('.nav-link[data-page="browser"]').click();
+    await page.locator("#url").click();
+    assert.strictEqual(await page.evaluate(() => document.activeElement?.id), "url");
+    await page.locator("#url").fill("https://example.net");
+    assert.strictEqual(await page.locator("#url").inputValue(), "https://example.net");
+
     await page.click('.nav-link[data-page="architecture"]');
     await page.waitForSelector("#architecturePage:not([hidden])");
-    assert.strictEqual(await page.locator(".architecture-flow-step").count(), 5);
+    assert.strictEqual(await page.locator(".architecture-flow-step").count(), 6);
     assert.strictEqual(await page.locator(".architecture-outcome").count(), 4);
     assert.match(
       await page.textContent("#architecturePage"),
-      /one browser action at a time/i,
+      /Playwright MCP|payment approval|Ollama/i,
     );
     await page.locator(".architecture-node").nth(1).locator("summary").click();
     assert.strictEqual(
       await page.locator(".architecture-node").nth(1).evaluate((node) => node.open),
       true,
     );
-    assert.match(await page.locator(".architecture-node").nth(1).textContent(), /\/agent\/plan/);
+    assert.match(await page.locator(".architecture-node").nth(1).textContent(), /Ollama|next action/i);
+    await page.click(".assistant-shortcut");
+    await page.waitForFunction(() => !document.getElementById("browserAssistantPanel").hidden);
+    await page.locator("#cmd").click();
+    assert.strictEqual(await page.evaluate(() => document.activeElement?.id), "cmd");
+    await page.locator("#cmd").fill("Test browser assistant input");
+    assert.strictEqual(await page.locator("#cmd").inputValue(), "Test browser assistant input");
+    await page.locator("#cmd").fill("Add this product to the cart");
+    await page.locator("#submitCmdBtn").click();
+    await page.waitForFunction(() => window.__taskRequests.length === 1);
+    assert.strictEqual(await page.locator(".agent-task-card").count(), 1);
+    assert.strictEqual(await page.locator(".agent-plan-card").count(), 0);
+    assert.match(await page.textContent("#statusText"), /Working on your browser task/i);
+    await page.evaluate(() => {
+      const taskId = window.__taskRequests[0].taskId;
+      window.__agentTaskProgress({
+        taskId,
+        step: 1,
+        state: "planned",
+        message: "Planned: Click “Add to cart”.",
+      });
+      window.__agentTaskProgress({
+        taskId,
+        state: "ocr_running",
+        message: "Reading the visible page with local OCR.",
+      });
+      window.__agentTaskProgress({
+        taskId,
+        state: "ocr_used",
+        message: "Local OCR text was added to the task context.",
+      });
+    });
+    assert.strictEqual(
+      await page.locator(".agent-task-steps li[data-state='planned']").count(),
+      1,
+    );
+    assert.match(
+      await page.locator(".agent-task-steps li[data-state='planned']").evaluate(
+        (item) => getComputedStyle(item, "::before").content,
+      ),
+      /⏸/,
+    );
+    await page.evaluate(() => {
+      const taskId = window.__taskRequests[0].taskId;
+      window.__agentTaskProgress({
+        taskId,
+        state: "step_complete",
+        step: 1,
+        message: "Added the product to the cart.",
+      });
+      window.__resolveTask({
+        success: true,
+        reply: "The product is in the cart.",
+        actions: [{ action: "click", target: "Add to cart" }],
+      });
+    });
+    await page.waitForFunction(() =>
+      document.querySelector(".agent-task-card")?.textContent.includes("Task complete."),
+    );
+    assert.match(await page.textContent(".agent-task-steps"), /Added the product to the cart/);
+    assert.match(await page.textContent(".agent-task-steps"), /Local OCR text was added/);
+    assert.strictEqual(
+      await page.locator(".agent-task-steps li[data-state='complete']").count(),
+      1,
+    );
+    assert.match(
+      await page.locator(".agent-task-steps li[data-state='complete']").evaluate(
+        (item) => getComputedStyle(item, "::before").content,
+      ),
+      /✓/,
+    );
+
+    await page.locator("#cmd").fill("Test payment approval");
+    await page.locator("#submitCmdBtn").click();
+    await page.waitForFunction(
+      () => !document.getElementById("paymentApprovalPanel").hidden,
+    );
+    assert.strictEqual(
+      await page.textContent("#paymentApprovalMerchant"),
+      "shop.example",
+    );
+    assert.strictEqual(await page.textContent("#paymentApprovalAmount"), "$10.00");
+    await page.locator("#denyPaymentButton").click();
+    await page.waitForFunction(() => window.__paymentApprovals.length === 1);
+    assert.strictEqual(
+      await page.locator(".agent-task-card").nth(1).locator(".agent-task-progress").textContent(),
+      "Stopped before payment or order submission.",
+    );
+
+    await page.locator("#cmd").fill("Test cancellation");
+    await page.locator("#submitCmdBtn").click();
+    await page.waitForFunction(() => window.__taskRequests.length === 3);
+    assert.strictEqual(await page.locator("#stopAgentTaskBtn").isVisible(), true);
+    await page.locator("#stopAgentTaskBtn").click();
+    await page.waitForFunction(() =>
+      document.querySelector(".agent-task-card:nth-child(3)")?.textContent.includes("Stopped by user."),
+    );
+    assert.strictEqual(await page.locator("#stopAgentTaskBtn").isHidden(), true);
+
+    await page.locator("#cmd").fill("");
+    await page.locator("#closeBrowserAssistant").click();
+    await page.click('.nav-link[data-page="architecture"]');
+    await page.waitForSelector("#architecturePage:not([hidden])");
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new CustomEvent("jarvis:architecture-condition", {
+          detail: {
+            state: "executing",
+            step: 4,
+            branch: "yes",
+            message: "Browser interaction authorized · automatic execution.",
+          },
+        }),
+      );
+    });
+    assert.strictEqual(
+      await page.locator('.architecture-flow-step[data-flow-step="4"]').getAttribute("data-state"),
+      "active",
+    );
+    assert.strictEqual(
+      await page.locator('[data-condition-branch="yes"]').getAttribute("data-state"),
+      "active",
+    );
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new CustomEvent("jarvis:architecture-condition", {
+          detail: {
+            state: "answer",
+            step: 6,
+            branch: "no",
+            message: "Answer-only request · browser execution is skipped.",
+          },
+        }),
+      );
+    });
+    assert.strictEqual(
+      await page.locator('.architecture-flow-step[data-flow-step="4"]').getAttribute("data-state"),
+      "skipped",
+    );
+    assert.strictEqual(
+      await page.locator('[data-condition-branch="no"]').getAttribute("data-state"),
+      "active",
+    );
+    assert.match(await page.textContent("#architectureConditionStatus"), /Answer-only request/);
     await page.evaluate(() => {
       window.dispatchEvent(
         new CustomEvent("jarvis:agent-activity", {
           detail: {
             message: "Browser action failed",
             state: "error",
-            source: "Ask Jarvis",
+            source: "Browser Agent",
             timestamp: Date.now(),
           },
         }),

@@ -388,6 +388,57 @@ async function runTests() {
       }
       console.log("  PASSED multi-page scanned PDF rendering & PageIntelligenceService wiring");
 
+      const freshOcrService = new PageIntelligenceService();
+      try {
+        const freshUrl = `${baseUrl}/fresh-ocr`;
+        let recaptured = 0;
+        const freshDom = {
+          metadata: { title: "Fresh page", url: freshUrl },
+          headings: [],
+          blocks: ["Fresh DOM content"],
+          tables: [],
+          links: [],
+          text: "Fresh DOM content",
+          visualSignals: { needsOcrRecommendation: false, reasons: [] },
+        };
+        freshOcrService.latestState = {
+          url: freshUrl,
+          screenshot: { imagePath: "stale-image", previewDataUrl: "data:image/png;base64,stale" },
+          dom: { ...freshDom, blocks: ["Stale DOM content"] },
+        };
+        freshOcrService.capturePageOrPdf = async () => {
+          recaptured += 1;
+          return {
+            imagePath: "fresh-image",
+            width: 1200,
+            height: 900,
+            fileSize: 1,
+            previewDataUrl: "data:image/png;base64,fresh",
+          };
+        };
+        freshOcrService.runWorkerTask = async () => ({
+          language: "eng",
+          lineCount: 1,
+          avgConfidence: 99,
+          text: "Fresh OCR content",
+          lines: [],
+          structured: { paragraphs: ["Fresh OCR content"], columnsDetected: 1, tables: [], headings: [] },
+        });
+        const freshState = await freshOcrService.runOcr({
+          isDestroyed: () => false,
+          getURL: () => freshUrl,
+          getTitle: () => "Fresh page",
+          executeJavaScript: async () => freshDom,
+        });
+        assert.strictEqual(recaptured, 1, "Manual OCR should capture the current page rather than reuse a same-URL image");
+        assert.match(freshState.combinedText, /Fresh DOM content/);
+        assert.match(freshState.combinedText, /Fresh OCR content/);
+        assert.doesNotMatch(freshState.combinedText, /Stale DOM content/);
+      } finally {
+        await freshOcrService.dispose();
+      }
+      console.log("  PASSED current-page OCR recapture and fresh DOM merge");
+
       // CDP Full-Page Capture
       const cdpShotPath = path.join(tempRoot, "cdp-full.png");
       const cdpShot = await captureFullPage({
