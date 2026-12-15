@@ -960,6 +960,18 @@ ipcMain.handle(
   },
 );
 
+ipcMain.handle("agent:ollama-config", async (event) => {
+  assertDashboardIpcCaller(event);
+  const aiEngine = (await getAiEngineModule()).default;
+  return aiEngine.getOllamaConfig();
+});
+
+ipcMain.handle("agent:ollama-health", async (event) => {
+  assertDashboardIpcCaller(event);
+  const aiEngine = (await getAiEngineModule()).default;
+  return aiEngine.getOllamaRuntimeDiagnostics();
+});
+
 ipcMain.handle("agent:run-task", async (event, request = {}) => {
   assertDashboardIpcCaller(event);
 
@@ -997,9 +1009,14 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
     }
   };
 
-  const getPageSnapshot = async () => {
-    const snapshot = await getPlaywrightMcpController().getPageSnapshot(mcpSession);
+  const getPageSnapshot = async (snapshotOptions = {}) => {
+    const targetedSnapshot = typeof snapshotOptions.target === "string";
+    const snapshot = await getPlaywrightMcpController().getPageSnapshot(
+      mcpSession,
+      { ...snapshotOptions, signal: abortController.signal },
+    );
     if (
+      !targetedSnapshot &&
       snapshot.text.length < 400 &&
       !activeTab.isPrivate &&
       !isSensitivePage(snapshot)
@@ -1077,6 +1094,43 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
 
     return await aiEngine.runBrowserTask(command, {
       getPageSnapshot,
+      getCurrentPageUrl: () => mcpSession?.page?.url() || "",
+      getRuntimeDiagnostics: aiEngine.getOllamaRuntimeDiagnostics,
+      getRuntimeConfig: aiEngine.getOllamaConfig,
+      getTaskDownloads: ({ signal } = {}) =>
+        getPlaywrightMcpController().getTaskDownloads(mcpSession, { signal }),
+      selectUploadFiles: async (_context, { signal } = {}) => {
+        if (signal?.aborted) throw makeAbortError();
+        if (!win || win.isDestroyed()) {
+          throw new Error("The browser window is unavailable for file selection.");
+        }
+        const selection = await dialog.showOpenDialog(win, {
+          title: "Select files to upload",
+          properties: ["openFile", "multiSelections"],
+        });
+        if (signal?.aborted) throw makeAbortError();
+        if (selection.canceled) return [];
+        if (!mcpSession?.outputDir) {
+          throw new Error("The temporary upload workspace is unavailable.");
+        }
+        const copiedPaths = [];
+        for (const [index, filePath] of selection.filePaths.entries()) {
+          const fileInfo = await fs.stat(filePath);
+          if (!fileInfo.isFile()) {
+            throw new Error("Only regular files can be uploaded.");
+          }
+          const safeName = path.basename(filePath);
+          const uploadFolder = path.join(
+            mcpSession.outputDir,
+            `user-upload-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 8)}`,
+          );
+          await fs.mkdir(uploadFolder, { recursive: false });
+          const copyPath = path.join(uploadFolder, safeName);
+          await fs.copyFile(filePath, copyPath);
+          copiedPaths.push(copyPath);
+        }
+        return copiedPaths;
+      },
       executeAction: async (request) => {
         try {
           let validatedRequest = request;

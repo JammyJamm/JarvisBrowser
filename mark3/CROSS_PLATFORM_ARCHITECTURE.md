@@ -18,7 +18,7 @@ Jarvis Browser runs across **Windows, macOS, Linux (Electron)**, **Android (Capa
 - **`apps/mobile/`**: Capacitor 7 host project:
   - `android/` — `JarvisBrowserEnginePlugin`, `JarvisSecureStoragePlugin` (`EncryptedSharedPreferences`), `JarvisNetworkPlugin`, `JarvisBundleUpdaterPlugin`.
   - `ios/` — Local CocoaPod `JarvisNativePlugins` (`WKWebView` tab pool + `WKWebsiteDataStore.nonPersistent()` private tabs + `WKDownloadDelegate`, Keychain storage, `NWPathMonitor`/`NEHotspotNetwork`, CryptoKit SHA-256 bundle staging).
-- **`backend/`**: Local Express + Playwright MCP + Ollama server, with optional `JARVIS_API_TOKEN` bearer-auth protection for remote HTTPS mobile access.
+- **`backend/`**: Express + Playwright MCP + a configurable local or remote Ollama server, with optional `JARVIS_API_TOKEN` bearer-auth protection for remote HTTPS mobile access.
 
 ## 2. Running Locally
 
@@ -35,15 +35,68 @@ npm run backend
 # 4. Run full test suite
 npm test
 
+# Build the UI once, then run all suites with timing output
+npm run validate
+
 # 5. Build UI and sync into Capacitor Android & iOS projects
 npm run mobile:sync
 ```
+
+`npm run validate` reports build and suite durations, test initialization,
+browser/MCP timings, and planner/verification stages. Independent suites run
+with a default concurrency of 4; set `VALIDATION_CONCURRENCY` to an integer
+from 1 to 4 to adjust it. Percentiles are shown only when an operation has at
+least five samples.
+
+Playwright MCP timeouts and retry delays can be tuned without changing source:
+
+```powershell
+$env:PLAYWRIGHT_MCP_ACTION_TIMEOUT_MS = "30000"
+$env:PLAYWRIGHT_MCP_NAVIGATION_TIMEOUT_MS = "60000"
+$env:PLAYWRIGHT_MCP_SNAPSHOT_TIMEOUT_MS = "20000"
+$env:PLAYWRIGHT_MCP_HEALTH_TIMEOUT_MS = "3000"
+$env:PLAYWRIGHT_MCP_CDP_TIMEOUT_MS = "10000"
+$env:PLAYWRIGHT_MCP_PAGE_READY_TIMEOUT_MS = "10000"
+$env:PLAYWRIGHT_MCP_DOWNLOAD_TIMEOUT_MS = "8000"
+$env:PLAYWRIGHT_MCP_RECONNECT_ATTEMPTS = "3"
+$env:PLAYWRIGHT_MCP_RECONNECT_BASE_DELAY_MS = "200"
+$env:PLAYWRIGHT_MCP_RECONNECT_MAX_DELAY_MS = "2000"
+```
+
+Timed-out clicks, submissions, uploads, and other browser actions are not
+replayed. The agent checks connection/page health, reconnects if needed, then
+observes the page before deciding what to do next.
+
+### Configure a remote Ollama server
+
+Set these variables in the same shell that starts Jarvis. `OLLAMA_BASE_URL` is
+the server base URL (not an `/api/generate` URL); omitting it keeps the local
+default. Existing `AI_MODEL` and `OLLAMA_ENDPOINT` settings remain supported.
+
+```powershell
+$env:OLLAMA_BASE_URL = "https://ollama.internal.example"
+$env:OLLAMA_MODEL = "qwen3.5:4b"
+$env:OLLAMA_KEEP_ALIVE = "10m"
+$env:OLLAMA_TIMEOUT = "120000"
+# Optional authenticated reverse proxy:
+$env:OLLAMA_API_KEY = "set-this-outside-source-control"
+npm run dev
+```
+
+Alternatively, use `OLLAMA_USERNAME` and `OLLAMA_PASSWORD` for HTTP Basic
+authentication. The Browser Agent displays a **Check connection** control with
+the masked server URL, model availability, latency, and last health-check
+result. The task UI also checks connectivity before planner inference.
+
+Keep Ollama on a private network or VPN, or put it behind an authenticated
+HTTPS reverse proxy. Do not expose Ollama directly to the public internet or
+commit credentials.
 
 ## 3. GitHub Actions Workflows & Required Secrets
 
 Workflows live in [`.github/workflows/`](.github/workflows):
 
-- `ci.yml`: Runs `npm run build:ui` and `node tests/run-all-tests.js` on every push/PR.
+- `ci.yml`: Runs `npm run validate` on every push/PR (one UI build followed by the full test suite).
 - `desktop.yml`: Builds Electron installers for Windows (`.exe`/`.zip`), macOS (`.dmg`/`.zip`), and Linux (`.AppImage`/`.deb`).
 - `android.yml`: Builds debug `.apk` + release `.apk`/`.aab` on `ubuntu-latest`.
   - Optional signing secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.

@@ -17,6 +17,119 @@ const SENSITIVE_CONTEXT_PATTERN =
 const SENSITIVE_URL_PATTERN =
   /\/(?:login|sign-in|signin|pay|payment|payments|checkout)(?:[/?#]|$)/i;
 const REF_PATTERN = /\[ref=(e\d+)\]/;
+const DEFAULT_RECONNECT_ATTEMPTS = 3;
+const DEFAULT_RECONNECT_BASE_DELAY_MS = 200;
+
+function readPositiveInteger(name, fallback, maximum = 300000) {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > maximum) {
+    console.warn(
+      `[Playwright MCP] Ignoring invalid ${name}; expected an integer from 1 to ${maximum}.`,
+    );
+    return fallback;
+  }
+  return value;
+}
+
+function readToolTimeouts() {
+  return {
+    action: readPositiveInteger("PLAYWRIGHT_MCP_ACTION_TIMEOUT_MS", 30000),
+    navigation: readPositiveInteger(
+      "PLAYWRIGHT_MCP_NAVIGATION_TIMEOUT_MS",
+      60000,
+    ),
+    snapshot: readPositiveInteger("PLAYWRIGHT_MCP_SNAPSHOT_TIMEOUT_MS", 20000),
+    health: readPositiveInteger("PLAYWRIGHT_MCP_HEALTH_TIMEOUT_MS", 3000),
+    cdp: readPositiveInteger("PLAYWRIGHT_MCP_CDP_TIMEOUT_MS", 10000),
+    download: readPositiveInteger(
+      "PLAYWRIGHT_MCP_DOWNLOAD_TIMEOUT_MS",
+      8000,
+    ),
+    pageReady: readPositiveInteger(
+      "PLAYWRIGHT_MCP_PAGE_READY_TIMEOUT_MS",
+      10000,
+    ),
+  };
+}
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  const error = new Error("The browser operation was cancelled.");
+  error.name = "AbortError";
+  throw error;
+}
+
+function createBrowserToolTimeout(name, timeoutMs, cause) {
+  const error = new Error(
+    `Playwright MCP tool ${name} timed out after ${timeoutMs} ms; the browser may have completed the action. The page will be re-observed before any retry.`,
+    { cause },
+  );
+  error.name = "TimeoutError";
+  error.code = "BROWSER_TOOL_TIMEOUT";
+  error.mayHaveCompleted = true;
+  return error;
+}
+
+function createUncertainBrowserAction(name, cause, recoveryError = null) {
+  const error = new Error(
+    `Playwright MCP lost its transport while running ${name}; the browser action may have completed and will not be replayed.`,
+    { cause },
+  );
+  error.name = "BrowserActionUncertainError";
+  error.code = "BROWSER_ACTION_UNCERTAIN";
+  error.mayHaveCompleted = true;
+  if (recoveryError) error.recoveryError = recoveryError.message;
+  return error;
+}
+
+function isTimeoutError(error) {
+  return (
+    error?.code === "BROWSER_TOOL_TIMEOUT" ||
+    error?.code === "RequestTimeout" ||
+    error?.name === "TimeoutError" ||
+    /timed?\s*out|request timeout/i.test(String(error?.message || ""))
+  );
+}
+
+function isTransportError(error) {
+  if (error?.code === "MCP_TOOL_ERROR") return false;
+  return (
+    error?.code === "MCP_DISCONNECTED" ||
+    ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ERR_STREAM_PREMATURE_CLOSE"].includes(
+      error?.code,
+    ) ||
+    /transport.*(?:closed|disconnect|error)|connection.*(?:closed|lost|reset)|socket.*(?:closed|hang up)|websocket.*(?:closed|not open)/i.test(
+      String(error?.message || ""),
+    )
+  );
+}
+
+function waitForRetry(delayMs, signal) {
+  throwIfAborted(signal);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      const error = new Error("The browser operation was cancelled.");
+      error.name = "AbortError";
+      reject(error);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function emitValidationMetric(name, startedAt, details = {}) {
+  const recordMetric = globalThis.__jarvisValidationMetric;
+  if (typeof recordMetric === "function") {
+    recordMetric(name, performance.now() - startedAt, details);
+  }
+}
 
 function decodeAccessibleName(value) {
   try {
@@ -101,7 +214,11 @@ function getToolText(result, toolName) {
       ?.filter((item) => item?.type === "text")
       .map((item) => item.text)
       .join("\n");
-    throw new Error(message || `Playwright MCP tool ${toolName} failed.`);
+    const error = new Error(
+      message || `Playwright MCP tool ${toolName} failed.`,
+    );
+    error.code = "MCP_TOOL_ERROR";
+    throw error;
   }
   return (result.content || [])
     .filter((item) => item?.type === "text")
@@ -166,18 +283,42 @@ class PlaywrightMcpController {
   constructor({
     userDataPath,
     connectBrowser = (endpoint) => chromium.connectOverCDP(endpoint),
+    resolveCdpEndpoint = readCdpEndpoint,
     createMcpConnection = createConnection,
     createMcpClient = (name, version) =>
       new Client({ name, version }),
     createTransportPair = () => InMemoryTransport.createLinkedPair(),
+    timeouts = {},
+    reconnectAttempts = readPositiveInteger(
+      "PLAYWRIGHT_MCP_RECONNECT_ATTEMPTS",
+      DEFAULT_RECONNECT_ATTEMPTS,
+      10,
+    ),
+    reconnectBaseDelayMs = readPositiveInteger(
+      "PLAYWRIGHT_MCP_RECONNECT_BASE_DELAY_MS",
+      DEFAULT_RECONNECT_BASE_DELAY_MS,
+      30000,
+    ),
+    reconnectMaxDelayMs = readPositiveInteger(
+      "PLAYWRIGHT_MCP_RECONNECT_MAX_DELAY_MS",
+      2000,
+      30000,
+    ),
   } = {}) {
     this.userDataPath = userDataPath;
     this.connectBrowser = connectBrowser;
+    this.resolveCdpEndpoint = resolveCdpEndpoint;
     this.createMcpConnection = createMcpConnection;
     this.createMcpClient = createMcpClient;
     this.createTransportPair = createTransportPair;
+    this.timeouts = { ...readToolTimeouts(), ...timeouts };
+    this.reconnectAttempts = reconnectAttempts;
+    this.reconnectBaseDelayMs = reconnectBaseDelayMs;
+    this.reconnectMaxDelayMs = reconnectMaxDelayMs;
     this.browser = null;
     this.endpoint = null;
+    this.browserConnectionPromise = null;
+    this.connectionState = "disconnected";
   }
 
   async ensureBrowser() {
@@ -185,23 +326,55 @@ class PlaywrightMcpController {
     if (!this.userDataPath) {
       throw new Error("The Electron user-data directory is unavailable.");
     }
+    if (this.browserConnectionPromise) return this.browserConnectionPromise;
 
-    this.endpoint = await readCdpEndpoint(this.userDataPath);
-    this.browser = await this.connectBrowser(this.endpoint);
-    this.browser.on("disconnected", () => {
-      this.browser = null;
-      this.endpoint = null;
-    });
-    return this.browser;
+    const startedAt = performance.now();
+    this.browserConnectionPromise = (async () => {
+      try {
+        this.endpoint = await this.resolveCdpEndpoint(
+          this.userDataPath,
+          this.timeouts.cdp,
+        );
+        const browser = await this.connectBrowser(this.endpoint);
+        this.browser = browser;
+        browser.on("disconnected", () => {
+          if (this.browser !== browser) return;
+          this.browser = null;
+          this.endpoint = null;
+          this.connectionState = "disconnected";
+        });
+        return browser;
+      } finally {
+        emitValidationMetric("browser_cdp_connection", startedAt);
+      }
+    })();
+
+    try {
+      return await this.browserConnectionPromise;
+    } finally {
+      this.browserConnectionPromise = null;
+    }
   }
 
-  async openSession(webContents) {
+  setConnectionState(session, state, details = {}) {
+    if (session) session.connectionState = state;
+    this.connectionState = state;
+    if (session && session.lastConnectionState !== state) {
+      session.lastConnectionState = state;
+      console.info(`[Playwright MCP] connection state=${state}`, details);
+    }
+  }
+
+  async openSession(webContents, options = {}) {
+    const readinessStartedAt = performance.now();
     if (!webContents || webContents.isDestroyed()) {
       throw new Error("No active browser tab is available to Playwright MCP.");
     }
 
-    const targetUrl = webContents.getURL();
-    const targetTitle = webContents.getTitle();
+    const targetUrl = options.preferredUrl || webContents.getURL();
+    const targetTitle =
+      options.preferredTitle ||
+      (targetUrl === webContents.getURL() ? webContents.getTitle() : "");
     const browser = await this.ensureBrowser();
     const candidates = [];
 
@@ -244,6 +417,7 @@ class PlaywrightMcpController {
           : "Playwright MCP could not find the active Electron tab. Private or restricted tabs may not be exposed through the local DevTools connection.",
       );
     }
+    emitValidationMetric("webcontents_readiness", readinessStartedAt);
 
     const { context, page } = matches[0];
     const pageIndex = context.pages().indexOf(page);
@@ -251,47 +425,530 @@ class PlaywrightMcpController {
       throw new Error("The active Electron tab changed while Playwright MCP connected.");
     }
 
-    const outputDir = await fs.mkdtemp(
-      path.join(os.tmpdir(), "jarvis-playwright-mcp-"),
-    );
+    const session = options.session || {};
+    const outputDir =
+      session.outputDir ||
+      (await fs.mkdtemp(
+        path.join(os.tmpdir(), "jarvis-playwright-mcp-"),
+      ));
+    Object.assign(session, {
+      webContents,
+      server: null,
+      client: null,
+      context,
+      page,
+      outputDir,
+      downloads: session.downloads || [],
+      pendingPage: null,
+      parentPages: new WeakMap(),
+      knownPages: new Set(context.pages()),
+      pageListeners: [],
+      pendingRequests: new Map(),
+      requestSequence: session.requestSequence || 0,
+      connectionState: "connecting",
+      closed: false,
+      reconnectPromise: session.reconnectPromise || null,
+      connectionGeneration: (session.connectionGeneration || 0) + 1,
+      closing: false,
+    });
     let server = null;
     let client = null;
+    const connectionStartedAt = performance.now();
 
     try {
       server = await this.createMcpConnection(
-        { outputDir },
+        { outputDir, snapshot: { mode: "none" } },
         async () => context,
       );
       client = this.createMcpClient("jarvis-browser-agent", "3.0.0");
       const [clientTransport, serverTransport] = this.createTransportPair();
       await server.connect(serverTransport);
       await client.connect(clientTransport);
-      const session = { server, client, context, page, outputDir };
-      await this.callTool(session, "browser_tabs", { action: "list" });
+      Object.assign(session, { server, client });
+      this.monitorConnection(session);
+      const watchPage = (watchedPage) => {
+        const onDownload = (download) => {
+          const record = {
+            url: download.url(),
+            filename: download.suggestedFilename(),
+            state: "in_progress",
+            startedAt: Date.now(),
+          };
+          const entry = { record, completion: null };
+          entry.completion = download.failure().then((failure) => {
+            record.state = failure ? "failed" : "completed";
+            record.error = failure || "";
+            record.completedAt = Date.now();
+          });
+          session.downloads.push(entry);
+        };
+        const onPopup = (popup) => {
+          session.parentPages.set(popup, watchedPage);
+          session.knownPages.add(popup);
+          session.pendingPage = popup;
+          watchPage(popup);
+        };
+        watchedPage.on("download", onDownload);
+        watchedPage.on("popup", onPopup);
+        session.pageListeners.push(
+          { page: watchedPage, event: "download", listener: onDownload },
+          { page: watchedPage, event: "popup", listener: onPopup },
+        );
+      };
+      session.watchPage = watchPage;
+      watchPage(page);
+      await this.callTool(
+        session,
+        "browser_tabs",
+        { action: "list" },
+        { retrySafe: false },
+      );
       await this.callTool(session, "browser_tabs", {
         action: "select",
         index: pageIndex,
-      });
+      }, { retrySafe: false });
+      this.setConnectionState(session, "connected");
+      emitValidationMetric("mcp_connection", connectionStartedAt);
       return session;
     } catch (error) {
-      await this.closeSession({ server, client, outputDir });
+      emitValidationMetric("mcp_connection", connectionStartedAt, {
+        outcome: "failed",
+      });
+      Object.assign(session, { server, client });
+      if (options.session) {
+        await this.closeMcpConnection(session);
+      } else {
+        await this.closeSession(session);
+      }
       throw error;
     }
   }
 
-  async callTool(session, name, args) {
-    return getToolText(
-      await session.client.callTool({ name, arguments: args }),
-      name,
-    );
+  monitorConnection(session) {
+    const generation = session.connectionGeneration;
+    const onClose = () => {
+      if (
+        session.closed ||
+        session.closing ||
+        session.connectionGeneration !== generation
+      ) {
+        return;
+      }
+      this.setConnectionState(session, "disconnected");
+    };
+    const onError = (error) => {
+      if (session.connectionGeneration !== generation || session.closing) return;
+      this.setConnectionState(session, "degraded", {
+        error: String(error?.message || error).slice(0, 180),
+      });
+    };
+
+    for (const connection of [session.client, session.server]) {
+      connection.onclose = onClose;
+      connection.onerror = onError;
+    }
+
+    const browser = this.browser;
+    if (browser?.on) {
+      const onBrowserDisconnected = () => {
+        if (session.connectionGeneration === generation) {
+          this.setConnectionState(session, "disconnected", {
+            reason: "Browser process disconnected.",
+          });
+        }
+      };
+      browser.on("disconnected", onBrowserDisconnected);
+      session.browserDisconnectListener = {
+        browser,
+        listener: onBrowserDisconnected,
+      };
+    }
   }
 
-  async getPageSnapshot(session) {
-    const snapshotText = await this.callTool(
-      session,
-      "browser_snapshot",
-      {},
+  async requestTool(session, name, args, { signal, timeoutMs }) {
+    throwIfAborted(signal);
+    if (!session.client || session.closed) {
+      const error = new Error("The Playwright MCP session is not connected.");
+      error.code = "MCP_DISCONNECTED";
+      throw error;
+    }
+
+    const requestId = ++session.requestSequence;
+    const controller = new AbortController();
+    const pending = { controller, name };
+    session.pendingRequests.set(requestId, pending);
+    let timedOut = false;
+    let timeout;
+    let abortListener;
+    const request = session.client.callTool(
+      { name, arguments: args },
+      undefined,
+      { signal: controller.signal },
     );
+    request.catch(() => {});
+    try {
+      const timeoutPromise = new Promise((_, reject) => {
+        timeout = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+          reject(createBrowserToolTimeout(name, timeoutMs));
+        }, timeoutMs);
+      });
+      const cancellationPromise = signal
+        ? new Promise((_, reject) => {
+            abortListener = () => {
+              controller.abort(signal.reason);
+              const error = new Error("The browser operation was cancelled.");
+              error.name = "AbortError";
+              reject(error);
+            };
+            signal.addEventListener("abort", abortListener, { once: true });
+            if (signal.aborted) abortListener();
+          })
+        : new Promise(() => {});
+      const result = await Promise.race([
+        request,
+        timeoutPromise,
+        cancellationPromise,
+      ]);
+      return getToolText(result, name);
+    } catch (error) {
+      if (signal?.aborted) throwIfAborted(signal);
+      if (timedOut && error?.code !== "BROWSER_TOOL_TIMEOUT") {
+        throw createBrowserToolTimeout(name, timeoutMs, error);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      if (abortListener) signal.removeEventListener("abort", abortListener);
+      session.pendingRequests.delete(requestId);
+    }
+  }
+
+  async checkConnectionHealth(session, signal) {
+    const startedAt = performance.now();
+    let browserConnected = Boolean(this.browser?.isConnected?.());
+    let mcpConnected = false;
+    let pageResponsive = false;
+
+    try {
+      throwIfAborted(signal);
+      if (session.client && typeof session.client.ping === "function") {
+        await session.client.ping({ timeout: this.timeouts.health, signal });
+        mcpConnected = true;
+      } else {
+        mcpConnected =
+          Boolean(session.client) &&
+          !["disconnected", "closed"].includes(session.connectionState);
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      mcpConnected = false;
+    }
+
+    let responseTimer;
+    try {
+      if (session.page && !session.page.isClosed()) {
+        await Promise.race([
+          session.page.evaluate(() => document.readyState),
+          new Promise((_, reject) => {
+            responseTimer = setTimeout(
+              () =>
+                reject(
+                  new Error("Active page responsiveness check timed out."),
+                ),
+              this.timeouts.health,
+            );
+          }),
+        ]);
+        pageResponsive = true;
+      }
+    } catch {
+      pageResponsive = false;
+    } finally {
+      clearTimeout(responseTimer);
+    }
+
+    if (!browserConnected && this.browser?.isConnected?.()) {
+      browserConnected = true;
+    }
+    const health = {
+      browserConnected,
+      mcpConnected,
+      pageResponsive,
+      connected: browserConnected && mcpConnected && pageResponsive,
+    };
+    emitValidationMetric("browser_health_check", startedAt, health);
+    return health;
+  }
+
+  async reconnectSession(session, { signal, reason = "connection failure" } = {}) {
+    if (session.reconnectPromise) return session.reconnectPromise;
+    if (session.closed) {
+      throw new Error("The Playwright MCP session has already been closed.");
+    }
+
+    const startedAt = performance.now();
+    this.setConnectionState(session, "reconnecting", { reason });
+    session.reconnectPromise = (async () => {
+      const preferredUrl = session.page?.isClosed()
+        ? session.webContents?.getURL()
+        : session.page?.url() || session.webContents?.getURL();
+      const preferredTitle = session.page?.isClosed()
+        ? session.webContents?.getTitle()
+        : await session.page?.title().catch(() => "");
+      let lastError = null;
+
+      for (let attempt = 1; attempt <= this.reconnectAttempts; attempt += 1) {
+        throwIfAborted(signal);
+        const delayMs = Math.min(
+          this.reconnectBaseDelayMs * 2 ** (attempt - 1),
+          this.reconnectMaxDelayMs,
+        );
+        if (attempt > 1 || delayMs > 0) await waitForRetry(delayMs, signal);
+
+        try {
+          for (const pending of session.pendingRequests.values()) {
+            pending.controller.abort();
+          }
+          await this.closeMcpConnection(session);
+          await this.openSession(session.webContents, {
+            session,
+            preferredUrl,
+            preferredTitle,
+          });
+          return session;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+
+      this.setConnectionState(session, "disconnected", {
+        error: lastError?.message || "Reconnect attempts exhausted.",
+      });
+      const error = new Error(
+        `Playwright MCP could not reconnect after ${this.reconnectAttempts} attempts: ${lastError?.message || "unknown connection error"}`,
+        { cause: lastError || undefined },
+      );
+      error.code = "MCP_RECONNECT_FAILED";
+      throw error;
+    })();
+
+    try {
+      return await session.reconnectPromise;
+    } finally {
+      session.reconnectPromise = null;
+      emitValidationMetric("mcp_reconnection", startedAt, {
+        state: session.connectionState,
+      });
+    }
+  }
+
+  async callTool(session, name, args, options = {}) {
+    if (!session) throw new Error("A browser MCP session is not available.");
+    const safeReadTool = name === "browser_snapshot" || name === "browser_tabs";
+    const retrySafe = options.retrySafe ?? safeReadTool;
+    const timeoutMs =
+      options.timeoutMs ||
+      (name === "browser_navigate"
+        ? this.timeouts.navigation
+        : name === "browser_snapshot"
+          ? this.timeouts.snapshot
+          : this.timeouts.action);
+    const maxAttempts = retrySafe ? this.reconnectAttempts + 1 : 1;
+    let lastError;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      throwIfAborted(options.signal);
+      if (
+        session.reconnectPromise &&
+        session.connectionState !== "connecting"
+      ) {
+        await session.reconnectPromise;
+      }
+      const startedAt = performance.now();
+      try {
+        const text = await this.requestTool(session, name, args, {
+          signal: options.signal,
+          timeoutMs,
+        });
+        if (
+          session.connectionState !== "connected" &&
+          session.connectionState !== "connecting"
+        ) {
+          this.setConnectionState(session, "connected");
+        }
+        emitValidationMetric(`browser_tool_execution.${name}`, startedAt, {
+          tool: name,
+          attempt,
+          outcome: "success",
+        });
+        return text;
+      } catch (error) {
+        emitValidationMetric(`browser_tool_execution.${name}`, startedAt, {
+          tool: name,
+          attempt,
+          outcome: isTimeoutError(error) ? "timeout" : "failed",
+        });
+        if (options.signal?.aborted || error?.name === "AbortError") {
+          throw error;
+        }
+        if (error?.code === "MCP_TOOL_ERROR") throw error;
+
+        const timedOut = isTimeoutError(error);
+        if (!timedOut && !isTransportError(error)) throw error;
+        lastError = error;
+        this.setConnectionState(session, "degraded", {
+          tool: name,
+          reason: error.message,
+        });
+
+        const health = await this.checkConnectionHealth(session, options.signal);
+        throwIfAborted(options.signal);
+        if (!health.connected || !timedOut) {
+          try {
+            await this.reconnectSession(session, {
+              signal: options.signal,
+              reason: `tool ${name} ${timedOut ? "timed out" : "lost its transport"}`,
+            });
+          } catch (reconnectError) {
+            if (!retrySafe) {
+              if (timedOut) {
+                const timeoutError = createBrowserToolTimeout(
+                  name,
+                  timeoutMs,
+                  error,
+                );
+                timeoutError.recoveryError = reconnectError.message;
+                throw timeoutError;
+              }
+              if (error?.code !== "MCP_DISCONNECTED") {
+                throw createUncertainBrowserAction(
+                  name,
+                  error,
+                  reconnectError,
+                );
+              }
+              throw reconnectError;
+            }
+            lastError = reconnectError;
+          }
+        }
+
+        if (!retrySafe) {
+          if (timedOut) throw createBrowserToolTimeout(name, timeoutMs, error);
+          if (error?.code !== "MCP_DISCONNECTED") {
+            throw createUncertainBrowserAction(name, error);
+          }
+          throw error;
+        }
+        if (lastError?.code === "MCP_RECONNECT_FAILED") break;
+        if (attempt >= maxAttempts) break;
+        if (health.connected && timedOut) {
+          await waitForRetry(
+            Math.min(
+              this.reconnectBaseDelayMs * 2 ** (attempt - 1),
+              this.reconnectMaxDelayMs,
+            ),
+            options.signal,
+          );
+        }
+      }
+    }
+
+    throw lastError || new Error(`Playwright MCP tool ${name} failed.`);
+  }
+
+  async getPageSnapshot(session, options = {}) {
+    throwIfAborted(options.signal);
+    const newPage = session.context
+      .pages()
+      .find(
+        (candidate) =>
+          !candidate.isClosed() && !session.knownPages.has(candidate),
+      );
+    if (newPage) {
+      session.knownPages.add(newPage);
+      session.pendingPage = newPage;
+      session.watchPage(newPage);
+    }
+    if (session.pendingPage?.isClosed()) session.pendingPage = null;
+    if (session.pendingPage && !session.pendingPage.isClosed()) {
+      const popupIndex = session.context.pages().indexOf(session.pendingPage);
+      if (popupIndex < 0) {
+        throw new Error("The newly opened browser page is no longer available.");
+      }
+      await this.callTool(
+        session,
+        "browser_tabs",
+        { action: "list" },
+        { signal: options.signal },
+      );
+      await this.callTool(session, "browser_tabs", {
+        action: "select",
+        index: popupIndex,
+      }, { signal: options.signal });
+      session.page = session.pendingPage;
+      session.pendingPage = null;
+      await this.waitForPageReady(session.page, options.signal);
+    } else if (session.page.isClosed()) {
+      const parentPage = session.parentPages.get(session.page);
+      const fallbackPage =
+        parentPage && !parentPage.isClosed()
+          ? parentPage
+          : session.context.pages().find((candidate) => !candidate.isClosed());
+      if (!fallbackPage) {
+        throw new Error("The active browser page was closed unexpectedly.");
+      }
+      const fallbackIndex = session.context.pages().indexOf(fallbackPage);
+      await this.callTool(
+        session,
+        "browser_tabs",
+        { action: "list" },
+        { signal: options.signal },
+      );
+      await this.callTool(session, "browser_tabs", {
+        action: "select",
+        index: fallbackIndex,
+      }, { signal: options.signal });
+      session.page = fallbackPage;
+    }
+
+    const snapshotOptions = {};
+    if (typeof options.target === "string" && options.target) {
+      snapshotOptions.target = options.target;
+    }
+    if (Number.isInteger(options.depth) && options.depth > 0) {
+      snapshotOptions.depth = options.depth;
+    }
+
+    let snapshotText;
+    try {
+      snapshotText = await this.callTool(
+        session,
+        "browser_snapshot",
+        snapshotOptions,
+        { signal: options.signal },
+      );
+    } catch (error) {
+      if (
+        snapshotOptions.target &&
+        /Ref .* not found in the current page snapshot|does not match any elements/i.test(
+          String(error?.message || ""),
+        )
+      ) {
+        return {
+          url: session.page.url(),
+          title: await session.page.title().catch(() => ""),
+          text: "",
+          elements: [],
+          hasSensitiveControl: false,
+          hasSensitivePaymentControl: false,
+          targetMissing: true,
+        };
+      }
+      throw error;
+    }
     const parsed = parsePlaywrightSnapshot(snapshotText);
     const cleanedText = sanitizePageText(snapshotText).slice(0, 14000);
 
@@ -305,11 +962,45 @@ class PlaywrightMcpController {
     };
   }
 
-  async executeAction(session, { plan, target }) {
+  async waitForPageReady(page, signal) {
+    throwIfAborted(signal);
+    if (!signal) {
+      return page.waitForLoadState("domcontentloaded", {
+        timeout: this.timeouts.pageReady,
+      });
+    }
+
+    let abortListener;
+    try {
+      await Promise.race([
+        page.waitForLoadState("domcontentloaded", {
+          timeout: this.timeouts.pageReady,
+        }),
+        new Promise((_, reject) => {
+          abortListener = () => {
+            const error = new Error("The browser operation was cancelled.");
+            error.name = "AbortError";
+            reject(error);
+          };
+          signal.addEventListener("abort", abortListener, { once: true });
+          if (signal.aborted) abortListener();
+        }),
+      ]);
+    } finally {
+      if (abortListener) signal.removeEventListener("abort", abortListener);
+    }
+  }
+
+  async executeAction(session, { plan, target, signal }) {
     let description;
     switch (plan?.type) {
       case "navigate":
-        await this.callTool(session, "browser_navigate", { url: plan.url });
+        await this.callTool(
+          session,
+          "browser_navigate",
+          { url: plan.url },
+          { retrySafe: false, signal },
+        );
         description = `Navigated to ${new URL(plan.url).hostname}.`;
         break;
       case "click":
@@ -322,7 +1013,7 @@ class PlaywrightMcpController {
         await this.callTool(session, "browser_click", {
           target: target.ref,
           element: target.label || target.kind,
-        });
+        }, { retrySafe: false, signal });
         description = `Clicked ${target.label || "the selected control"}.`;
         break;
       case "type":
@@ -335,7 +1026,7 @@ class PlaywrightMcpController {
         await this.callTool(session, "browser_type", {
           target: target.ref,
           text: plan.value,
-        });
+        }, { retrySafe: false, signal });
         description = `Entered text in ${target.label || "the selected field"}.`;
         break;
       case "select":
@@ -348,13 +1039,37 @@ class PlaywrightMcpController {
         await this.callTool(session, "browser_select_option", {
           target: target.ref,
           values: [plan.value],
-        });
+        }, { retrySafe: false, signal });
         description = `Selected ${plan.value} in ${target.label || "the dropdown"}.`;
+        break;
+      case "upload":
+        if (!target?.ref || !/^e\d+$/.test(target.ref)) {
+          throw new Error("The selected file-upload control is no longer available.");
+        }
+        if (
+          !Array.isArray(plan.paths) ||
+          plan.paths.length < 1 ||
+          plan.paths.length > 20 ||
+          plan.paths.some(
+            (filePath) =>
+              typeof filePath !== "string" || !path.isAbsolute(filePath),
+          )
+        ) {
+          throw new Error("File uploads require one or more user-selected absolute paths.");
+        }
+        await this.callTool(session, "browser_click", {
+          target: target.ref,
+          element: target.label || "file upload control",
+        }, { retrySafe: false, signal });
+        await this.callTool(session, "browser_file_upload", {
+          paths: plan.paths,
+        }, { retrySafe: false, signal });
+        description = `Uploaded ${plan.paths.length} user-selected file${plan.paths.length === 1 ? "" : "s"} using ${target.label || "the file control"}.`;
         break;
       case "scroll":
         await this.callTool(session, "browser_press_key", {
           key: plan.direction === "down" ? "PageDown" : "PageUp",
-        });
+        }, { retrySafe: false, signal });
         description = `Scrolled ${plan.direction}.`;
         break;
       default:
@@ -364,18 +1079,103 @@ class PlaywrightMcpController {
     return { success: true, description };
   }
 
-  async closeSession(session) {
+  async getTaskDownloads(session, { signal } = {}) {
+    if (!session) return [];
+    throwIfAborted(signal);
+    const startedAt = performance.now();
+    const pending = session.downloads
+      .filter(({ record }) => record.state === "in_progress")
+      .map(({ completion }) => completion);
+    let timedOut = false;
+    let timeout;
+    let abortListener;
+    if (pending.length) {
+      const waits = [
+        Promise.all(pending),
+        new Promise((resolve) => {
+          timeout = setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, this.timeouts.download);
+        }),
+      ];
+      if (signal) {
+        waits.push(
+          new Promise((_, reject) => {
+            abortListener = () => {
+              const error = new Error("The browser operation was cancelled.");
+              error.name = "AbortError";
+              reject(error);
+            };
+            signal.addEventListener("abort", abortListener, { once: true });
+            if (signal.aborted) abortListener();
+          }),
+        );
+      }
+      try {
+        await Promise.race(waits);
+      } finally {
+        clearTimeout(timeout);
+        if (abortListener) signal.removeEventListener("abort", abortListener);
+      }
+    }
+    if (timedOut) {
+      console.warn(
+        `[Playwright MCP] Download verification timed out after ${this.timeouts.download} ms; unfinished downloads remain unverified.`,
+      );
+    }
+    emitValidationMetric("download_completion_wait", startedAt, {
+      pending: pending.length,
+      timedOut,
+    });
+    return session.downloads.map(({ record }) => ({
+      url: record.url,
+      state: record.state,
+    }));
+  }
+
+  async closeMcpConnection(session) {
     if (!session) return;
-    for (const connection of [session.client, session.server]) {
+    session.closing = true;
+    for (const pending of session.pendingRequests?.values?.() || []) {
+      pending.controller.abort();
+    }
+    session.pendingRequests?.clear?.();
+
+    for (const { page, event, listener } of session.pageListeners || []) {
+      page.removeListener(event, listener);
+    }
+    session.pageListeners = [];
+    if (session.browserDisconnectListener) {
+      session.browserDisconnectListener.browser.removeListener(
+        "disconnected",
+        session.browserDisconnectListener.listener,
+      );
+      session.browserDisconnectListener = null;
+    }
+
+    const connections = [session.client, session.server];
+    session.client = null;
+    session.server = null;
+    for (const connection of connections) {
       if (typeof connection?.close !== "function") continue;
       try {
         await connection.close();
       } catch (error) {
-        console.warn("[Playwright MCP] Session cleanup failed:", error.message);
+        console.warn("[Playwright MCP] Connection cleanup failed:", error.message);
       }
     }
+    session.closing = false;
+  }
+
+  async closeSession(session) {
+    if (!session) return;
+    session.closed = true;
+    this.setConnectionState(session, "closed");
+    await this.closeMcpConnection(session);
     if (session.outputDir) {
       await fs.rm(session.outputDir, { recursive: true, force: true });
+      session.outputDir = null;
     }
   }
 }

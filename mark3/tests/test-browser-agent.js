@@ -5,8 +5,14 @@ import {
   getBrowserPageSnapshot,
 } from "../backend/browser-agent.js";
 
+globalThis.__jarvisValidationMarkInitialized?.();
+
 async function main() {
-  const browser = await chromium.launch({ headless: true });
+  const browser = globalThis.__jarvisMeasureValidation
+    ? await globalThis.__jarvisMeasureValidation("browser_initialization", () =>
+        chromium.launch({ headless: true }),
+      )
+    : await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
     await page.setContent(`
@@ -32,7 +38,12 @@ async function main() {
       getURL: () => page.url(),
       executeJavaScript: (script) => page.evaluate(script),
     };
-    const snapshot = await getBrowserPageSnapshot(webContents);
+    const snapshot = globalThis.__jarvisMeasureValidation
+      ? await globalThis.__jarvisMeasureValidation(
+          "dom_validation",
+          () => getBrowserPageSnapshot(webContents),
+        )
+      : await getBrowserPageSnapshot(webContents);
     assert.ok(snapshot.elements.some((element) => element.kind === "link" && element.label === "Open next"));
     assert.ok(snapshot.elements.some((element) => element.kind === "button" && element.label === "Do thing"));
     assert.ok(snapshot.elements.some((element) => element.kind === "input" && element.placeholder === "Search"));
@@ -52,12 +63,23 @@ async function main() {
       /active page changed/i,
     );
 
-    const clicked = await executeBrowserAction({
-      webContents,
-      expectedUrl: snapshot.url,
-      action: { type: "click" },
-      target: button,
-    });
+    const clicked = globalThis.__jarvisMeasureValidation
+      ? await globalThis.__jarvisMeasureValidation(
+          "action_result_validation",
+          () =>
+            executeBrowserAction({
+              webContents,
+              expectedUrl: snapshot.url,
+              action: { type: "click" },
+              target: button,
+            }),
+        )
+      : await executeBrowserAction({
+          webContents,
+          expectedUrl: snapshot.url,
+          action: { type: "click" },
+          target: button,
+        });
     assert.equal(clicked.success, true);
     assert.equal(await page.locator("#result").textContent(), "clicked");
 

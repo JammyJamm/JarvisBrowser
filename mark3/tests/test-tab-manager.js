@@ -7,6 +7,7 @@
 //==========================================================
 
 const assert = require("assert");
+globalThis.__jarvisValidationMarkInitialized?.();
 
 // Mock Electron WebContentsView & Window
 class MockWebContents {

@@ -2,29 +2,70 @@
 
 const { spawn } = require("node:child_process");
 
-const DEFAULT_ENDPOINT = "http://127.0.0.1:11434/api/generate";
+const DEFAULT_BASE_URL = "http://127.0.0.1:11434";
 const CHECK_TIMEOUT_MS = 1500;
 
-function getTagsUrl() {
-  let endpoint;
+function getConfiguredServer() {
+  let base;
   try {
-    endpoint = new URL(process.env.OLLAMA_ENDPOINT || DEFAULT_ENDPOINT);
+    base = new URL(
+      process.env.OLLAMA_BASE_URL ||
+        process.env.OLLAMA_ENDPOINT ||
+        DEFAULT_BASE_URL,
+    );
   } catch (error) {
-    throw new Error(`Invalid OLLAMA_ENDPOINT: ${error.message}`);
+    throw new Error(`Invalid Ollama server URL: ${error.message}`);
   }
 
-  endpoint.pathname = "/api/tags";
-  endpoint.search = "";
-  endpoint.hash = "";
-  return endpoint;
+  if (!["http:", "https:"].includes(base.protocol)) {
+    throw new Error("Ollama server URL must use HTTP or HTTPS.");
+  }
+  const username = decodeURIComponent(base.username);
+  const password = decodeURIComponent(base.password);
+  base.username = "";
+  base.password = "";
+  base.search = "";
+  base.hash = "";
+  if (
+    !process.env.OLLAMA_BASE_URL &&
+    base.pathname.replace(/\/+$/, "").endsWith("/api/generate")
+  ) {
+    base.pathname = base.pathname
+      .replace(/\/+$/, "")
+      .slice(0, -"/api/generate".length);
+  }
+  base.pathname = base.pathname.replace(/\/+$/, "");
+
+  const host = base.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return {
+    base,
+    username: process.env.OLLAMA_USERNAME || username,
+    password: process.env.OLLAMA_PASSWORD || password,
+    apiKey: process.env.OLLAMA_API_KEY || "",
+    isRemote: !["localhost", "127.0.0.1", "::1"].includes(host),
+  };
+}
+
+function getTagsUrl(server = getConfiguredServer()) {
+  const basePath = server.base.pathname.replace(/\/+$/, "");
+  return new URL(`${basePath}/api/tags`, server.base.origin);
 }
 
 async function isOllamaAvailable() {
-  const url = getTagsUrl();
+  const server = getConfiguredServer();
+  const url = getTagsUrl(server);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
+  const headers = {};
+  if (server.apiKey) {
+    headers.Authorization = `Bearer ${server.apiKey}`;
+  } else if (server.username || server.password) {
+    headers.Authorization = `Basic ${Buffer.from(
+      `${server.username}:${server.password}`,
+    ).toString("base64")}`;
+  }
   try {
-    const response = await fetch(url, { signal: controller.signal });
+    const response = await fetch(url, { signal: controller.signal, headers });
     return response.ok;
   } catch {
     return false;
@@ -49,6 +90,15 @@ function waitForShutdown() {
 }
 
 async function startOllama() {
+  const configuredServer = getConfiguredServer();
+  if (configuredServer.isRemote) {
+    console.log(
+      `[Ollama] Remote server configured at ${configuredServer.base.origin}${configuredServer.base.pathname}; local Ollama startup is disabled.`,
+    );
+    await waitForShutdown();
+    return;
+  }
+
   if (await isOllamaAvailable()) {
     console.log("[Ollama] Reusing the server already running at the configured endpoint.");
     await waitForShutdown();

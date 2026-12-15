@@ -1576,7 +1576,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const remainingEl = document.getElementById("officeTimerRemaining");
     if (remainingEl) {
       remainingEl.textContent = completed
-        ? `Goal met (+${formatHM(Math.abs(remainingSecs))})`
+        ? `+${formatHM(Math.abs(remainingSecs))}`
         : `${formatHM(remainingSecs)} left`;
     }
 
@@ -1848,13 +1848,18 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
 
   function setBrowserAssistantOpen(isOpen, focusInput = false) {
     const panel = document.getElementById("browserAssistantPanel");
+    const resizer = document.getElementById("browserAssistantResizer");
     const button = document.getElementById("browserAssistantButton");
     panel.hidden = !isOpen;
+    resizer.hidden = !isOpen;
     panel.inert = !isOpen;
     panel.setAttribute("aria-hidden", String(!isOpen));
     button.setAttribute("aria-expanded", String(isOpen));
     document.body.classList.toggle("browser-assistant-open", isOpen);
-    requestAnimationFrame(resizeBrowserHost);
+    requestAnimationFrame(() => {
+      syncBrowserAssistantResizer();
+      resizeBrowserHost();
+    });
     if (isOpen && focusInput) {
       requestAnimationFrame(() => {
         resizeBrowserHost();
@@ -1863,6 +1868,103 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     } else if (!isOpen) {
       button.focus();
     }
+  }
+
+  let syncBrowserAssistantResizer = () => {};
+
+  function setupBrowserAssistantResizer() {
+    const layout = document.getElementById("layout");
+    const panel = document.getElementById("browserAssistantPanel");
+    const resizer = document.getElementById("browserAssistantResizer");
+    if (!layout || !panel || !resizer) return;
+
+    const limits = () => {
+      const availableWidth = layout.getBoundingClientRect().width;
+      const handleWidth = resizer.getBoundingClientRect().width || 8;
+      const minPanelWidth = Math.min(280, Math.max(180, availableWidth * 0.4));
+      const maxPanelWidth = Math.max(
+        minPanelWidth,
+        availableWidth - Math.min(320, availableWidth * 0.45) - handleWidth,
+      );
+      return { minPanelWidth, maxPanelWidth, handleWidth };
+    };
+
+    const setPanelWidth = (width) => {
+      const { minPanelWidth, maxPanelWidth } = limits();
+      const boundedWidth = Math.round(
+        Math.min(maxPanelWidth, Math.max(minPanelWidth, width)),
+      );
+      panel.style.flexBasis = `${boundedWidth}px`;
+      resizer.setAttribute("aria-valuemin", String(Math.round(minPanelWidth)));
+      resizer.setAttribute("aria-valuemax", String(Math.round(maxPanelWidth)));
+      resizer.setAttribute("aria-valuenow", String(boundedWidth));
+      resizer.setAttribute(
+        "aria-valuetext",
+        `Browser Agent panel width ${boundedWidth} pixels`,
+      );
+    };
+
+    const currentPanelWidth = () =>
+      panel.getBoundingClientRect().width ||
+      Number.parseFloat(getComputedStyle(panel).flexBasis) ||
+      320;
+
+    const endPointerResize = (event, pointerId, moveHandler, endHandler) => {
+      if (event.pointerId !== pointerId) return;
+      resizer.removeEventListener("pointermove", moveHandler);
+      resizer.removeEventListener("pointerup", endHandler);
+      resizer.removeEventListener("pointercancel", endHandler);
+    };
+
+    resizer.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || panel.hidden) return;
+      event.preventDefault();
+      const layoutBounds = layout.getBoundingClientRect();
+      const resizerBounds = resizer.getBoundingClientRect();
+      const pointerOffset = event.clientX - resizerBounds.left;
+      const pointerId = event.pointerId;
+      const moveHandler = (moveEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        const resizerLeft = moveEvent.clientX - pointerOffset;
+        setPanelWidth(
+          layoutBounds.right - resizerLeft - resizerBounds.width,
+        );
+      };
+      const endHandler = (endEvent) =>
+        endPointerResize(endEvent, pointerId, moveHandler, endHandler);
+
+      resizer.setPointerCapture(pointerId);
+      resizer.addEventListener("pointermove", moveHandler);
+      resizer.addEventListener("pointerup", endHandler);
+      resizer.addEventListener("pointercancel", endHandler);
+    });
+
+    resizer.addEventListener("keydown", (event) => {
+      const { minPanelWidth, maxPanelWidth } = limits();
+      let nextWidth;
+      if (event.key === "ArrowLeft") {
+        nextWidth = currentPanelWidth() - 24;
+      } else if (event.key === "ArrowRight") {
+        nextWidth = currentPanelWidth() + 24;
+      } else if (event.key === "Home") {
+        nextWidth = minPanelWidth;
+      } else if (event.key === "End") {
+        nextWidth = maxPanelWidth;
+      } else {
+        return;
+      }
+      event.preventDefault();
+      setPanelWidth(nextWidth);
+      resizeBrowserHost();
+    });
+
+    syncBrowserAssistantResizer = () => {
+      if (!panel.hidden) setPanelWidth(currentPanelWidth());
+    };
+    if (window.ResizeObserver) {
+      new ResizeObserver(syncBrowserAssistantResizer).observe(layout);
+    }
+    syncBrowserAssistantResizer();
   }
 
   function setAssistantTab(tabName, focusTab = false) {
@@ -3179,6 +3281,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
       );
     });
 
+    setupBrowserAssistantResizer();
     document
       .getElementById("browserAssistantButton")
       .addEventListener("click", () => {

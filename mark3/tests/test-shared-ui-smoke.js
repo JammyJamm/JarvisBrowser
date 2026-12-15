@@ -21,6 +21,8 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { chromium } from "playwright";
 
+globalThis.__jarvisValidationMarkInitialized?.();
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, "../packages/shared-ui/dist");
 
@@ -58,8 +60,18 @@ async function runSmokeTest() {
   console.log("--- Starting Shared UI Bundle Smoke Test ---");
   assert(fs.existsSync(path.join(distDir, "index.html")), "packages/shared-ui/dist/index.html must exist");
 
-  const { server, url } = await startStaticServer(distDir);
-  const browser = await chromium.launch({ headless: true });
+  const startServer = () => startStaticServer(distDir);
+  const { server, url } = globalThis.__jarvisMeasureValidation
+    ? await globalThis.__jarvisMeasureValidation(
+        "ui_test_server_initialization",
+        startServer,
+      )
+    : await startServer();
+  const browser = globalThis.__jarvisMeasureValidation
+    ? await globalThis.__jarvisMeasureValidation("browser_initialization", () =>
+        chromium.launch({ headless: true }),
+      )
+    : await chromium.launch({ headless: true });
 
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -89,6 +101,19 @@ async function runSmokeTest() {
       window.__agentTaskProgress = () => {};
       window.__paymentApprovalRequired = () => {};
       window.pageAgentAPI = {
+        getOllamaConfig: async () => ({
+          baseUrl: "https://ollama.vpn.example",
+          model: "qwen3.5:4b",
+        }),
+        checkOllama: async () => ({
+          status: "connected",
+          connected: true,
+          modelAvailable: true,
+          baseUrl: "https://ollama.vpn.example",
+          model: "qwen3.5:4b",
+          latencyMs: 18,
+          checkedAt: new Date().toISOString(),
+        }),
         runTask: (request) => {
           window.__taskRequests.push(request);
           if (request.command === "Test payment approval") {
@@ -135,8 +160,54 @@ async function runSmokeTest() {
       };
     });
 
-    await page.goto(url, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => Boolean(window.jarvisCore && window.browserAPI));
+    const waitForUi = async () => {
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() =>
+        Boolean(window.jarvisCore && window.browserAPI),
+      );
+    };
+    if (globalThis.__jarvisMeasureValidation) {
+      await globalThis.__jarvisMeasureValidation(
+        "ui_bootstrap_readiness",
+        waitForUi,
+      );
+    } else {
+      await waitForUi();
+    }
+    await page.waitForFunction(
+      () =>
+        document.getElementById("ollamaConnectionStatus")?.dataset.state ===
+        "connected",
+    );
+    assert.match(
+      await page.locator("#ollamaConnectionDetails").textContent(),
+      /ollama\.vpn\.example.*qwen3\.5:4b.*18 ms/,
+    );
+    assert.match(
+      await page.locator("#ollamaConnectionLastResult").textContent(),
+      /Last check.*model is available/i,
+    );
+    const compactLayout = await page.evaluate(() => {
+      const timerTitle = document.querySelector(".office-timer-eyebrow");
+      const timerValue = document.getElementById("officeTimerRemaining");
+      return {
+        tabsDisplay: getComputedStyle(document.getElementById("tabs")).display,
+        workspacePaddingBottom: getComputedStyle(
+          document.querySelector(".workspace"),
+        ).paddingBottom,
+        browserPageGap: getComputedStyle(
+          document.getElementById("browserPage"),
+        ).rowGap,
+        timerText: timerValue.textContent,
+        timerTitleTop: timerTitle.getBoundingClientRect().top,
+        timerValueTop: timerValue.getBoundingClientRect().top,
+      };
+    });
+    assert.strictEqual(compactLayout.tabsDisplay, "none");
+    assert.strictEqual(compactLayout.workspacePaddingBottom, "0px");
+    assert.strictEqual(compactLayout.browserPageGap, "0px");
+    assert.doesNotMatch(compactLayout.timerText, /Goal met/i);
+    assert(Math.abs(compactLayout.timerTitleTop - compactLayout.timerValueTop) < 4);
 
     await page.waitForSelector("#browserPage:not([hidden])");
     assert.strictEqual(await page.locator("#browserAssistantPanel").isHidden(), true);
@@ -169,6 +240,14 @@ async function runSmokeTest() {
     await page.locator("#cmd").fill("Add this product to the cart");
     await page.locator("#submitCmdBtn").click();
     await page.waitForFunction(() => window.__taskRequests.length === 1);
+    assert.strictEqual(await page.locator("#agentTaskTimer").isVisible(), true);
+    assert.match(await page.textContent("#agentTaskTimer"), /^\d{2}:\d{2}$/);
+    assert.doesNotMatch(await page.textContent("#statusText"), /Elapsed/i);
+    const statusLineRects = await page.evaluate(() => ({
+      status: document.getElementById("statusText").getBoundingClientRect(),
+      timer: document.getElementById("agentTaskTimer").getBoundingClientRect(),
+    }));
+    assert(Math.abs(statusLineRects.status.top - statusLineRects.timer.top) < 4);
     assert.strictEqual(await page.locator(".agent-task-card").count(), 1);
     assert.strictEqual(await page.locator(".agent-plan-card").count(), 0);
     assert.match(await page.textContent("#statusText"), /Working on your browser task/i);
@@ -176,9 +255,75 @@ async function runSmokeTest() {
       const taskId = window.__taskRequests[0].taskId;
       window.__agentTaskProgress({
         taskId,
+        state: "ollama_health",
+        status: "connected",
+        baseUrl: "https://ollama.vpn.example",
+        model: "qwen3.5:4b",
+        latencyMs: 18,
+        checkedAt: new Date().toISOString(),
+      });
+      window.__agentTaskProgress({
+        taskId,
         step: 1,
         state: "planned",
         message: "Planned: Click “Add to cart”.",
+      });
+      window.__agentTaskProgress({
+        taskId,
+        step: 1,
+        attempt: 1,
+        stage: "llm_generation",
+        phase: "started",
+        state: "trace",
+      });
+      window.__agentTaskProgress({
+        taskId,
+        step: 1,
+        attempt: 1,
+        stage: "llm_generation",
+        phase: "metrics",
+        model: "qwen3.5:4b",
+        promptTokens: 123,
+        generatedTokens: 22,
+        tokensPerSecond: 11,
+        state: "trace",
+      });
+      window.__agentTaskProgress({
+        taskId,
+        step: 1,
+        attempt: 1,
+        stage: "llm_generation",
+        phase: "completed",
+        elapsedMs: 42,
+        outcome: "success",
+        state: "trace",
+      });
+      window.__agentTaskProgress({
+        taskId,
+        step: 1,
+        stage: "ollama_runtime",
+        phase: "started",
+        state: "trace",
+      });
+      window.__agentTaskProgress({
+        taskId,
+        step: 1,
+        stage: "ollama_runtime",
+        phase: "metrics",
+        model: "qwen3.5:4b",
+        loaded: true,
+        keepAlive: "10m",
+        accelerator: "GPU VRAM allocated: 1024 bytes",
+        state: "trace",
+      });
+      window.__agentTaskProgress({
+        taskId,
+        step: 1,
+        stage: "ollama_runtime",
+        phase: "completed",
+        elapsedMs: 4,
+        outcome: "success",
+        state: "trace",
       });
       window.__agentTaskProgress({
         taskId,
@@ -194,6 +339,14 @@ async function runSmokeTest() {
     assert.strictEqual(
       await page.locator(".agent-task-steps li[data-state='planned']").count(),
       1,
+    );
+    assert.match(
+      await page.locator(".agent-task-trace").textContent(),
+      /LLM response: 42 ms · qwen3\.5:4b · 123 prompt \/ 22 generated tokens/,
+    );
+    assert.match(
+      await page.locator(".agent-task-trace").textContent(),
+      /Ollama runtime: 4 ms · qwen3\.5:4b loaded · keep-alive 10m · GPU VRAM allocated: 1024 bytes/,
     );
     assert.match(
       await page.locator(".agent-task-steps li[data-state='planned']").evaluate(
@@ -216,8 +369,14 @@ async function runSmokeTest() {
       });
     });
     await page.waitForFunction(() =>
-      document.querySelector(".agent-task-card")?.textContent.includes("Task complete."),
+      document.querySelector(".agent-task-card")?.textContent.includes("The product is in the cart."),
     );
+    assert.strictEqual(await page.locator(".agent-task-progress").first().isHidden(), true);
+    assert.doesNotMatch(
+      await page.locator(".agent-task-card").first().textContent(),
+      /Task complete|Current task performance|completion score/i,
+    );
+    assert.match(await page.textContent("#agentTaskTimer"), /^\d{2}:\d{2}$/);
     assert.match(await page.textContent(".agent-task-steps"), /Added the product to the cart/);
     assert.match(await page.textContent(".agent-task-steps"), /Local OCR text was added/);
     assert.strictEqual(
@@ -244,8 +403,8 @@ async function runSmokeTest() {
     await page.locator("#denyPaymentButton").click();
     await page.waitForFunction(() => window.__paymentApprovals.length === 1);
     assert.strictEqual(
-      await page.locator(".agent-task-card").nth(1).locator(".agent-task-progress").textContent(),
-      "Stopped before payment or order submission.",
+      await page.locator(".agent-task-card").nth(1).locator(".agent-task-result").textContent(),
+      "Stopped before payment.",
     );
 
     await page.locator("#cmd").fill("Test cancellation");
@@ -730,6 +889,38 @@ async function runSmokeTest() {
       !document.getElementById("browserAssistantPanel").hidden,
     );
     assert.strictEqual(await page.getAttribute('[data-page="agent"]', "aria-current"), "page");
+    const assistantResizer = page.locator("#browserAssistantResizer");
+    assert.strictEqual(await assistantResizer.getAttribute("role"), "separator");
+    assert.strictEqual(await assistantResizer.isVisible(), true);
+    const initialBrowserWidth = await page.locator("#browser").evaluate(
+      (browserPane) => browserPane.getBoundingClientRect().width,
+    );
+    const initialAssistantWidth = await page
+      .locator("#browserAssistantPanel")
+      .evaluate((panel) => panel.getBoundingClientRect().width);
+    const resizerBounds = await assistantResizer.boundingBox();
+    await page.mouse.move(
+      resizerBounds.x + resizerBounds.width / 2,
+      resizerBounds.y + 100,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      resizerBounds.x + resizerBounds.width / 2 + 60,
+      resizerBounds.y + 100,
+    );
+    await page.mouse.up();
+    const resizedBrowserWidth = await page.locator("#browser").evaluate(
+      (browserPane) => browserPane.getBoundingClientRect().width,
+    );
+    assert(
+      resizedBrowserWidth >= initialBrowserWidth + 50,
+      "Dragging the divider should expand the website viewport",
+    );
+    assert(
+      Number(await assistantResizer.getAttribute("aria-valuenow")) <=
+        initialAssistantWidth - 50,
+      "Dragging the divider should reduce the Browser Agent panel width",
+    );
 
     await page.setViewportSize({ width: 722, height: 800 });
     const mobileAgentLayout = await page.evaluate(() => {
@@ -767,7 +958,9 @@ async function runSmokeTest() {
 
     // Open a private tab via UI button
     await page.click('[data-browser-tool="private"]');
-    await page.waitForSelector("#tabs .browser-tab.is-private");
+    await page.waitForFunction(
+      () => Boolean(document.querySelector("#tabs .browser-tab.is-private")),
+    );
 
     // Navigate in private tab and confirm history does NOT record private URL
     await page.evaluate(async () => {

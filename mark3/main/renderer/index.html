@@ -47,8 +47,6 @@
                 <div class="office-timer-top">
                   <span class="office-timer-eyebrow">OFFICE TIMER</span>
                   <span id="officeTimerStatusDot" class="office-timer-dot" title="Timer status"></span>
-                </div>
-                <div class="office-timer-readout">
                   <strong id="officeTimerRemaining" class="office-timer-remaining">8h 30m left</strong>
                 </div>
                 <div class="office-timer-times" id="officeTimerTimeRange">Connect to office Wi-Fi to start</div>
@@ -332,6 +330,7 @@
             </section>
             <div id="layout" class="browser-layout">
               <div id="browser" aria-label="Browser content"></div>
+              <div id="browserAssistantResizer" class="browser-assistant-resizer" role="separator" aria-label="Resize browser and Browser Agent panels" aria-orientation="vertical" aria-valuemin="280" aria-valuemax="390" aria-valuenow="390" tabindex="0" hidden></div>
               <aside id="browserAssistantPanel" class="browser-assistant-panel" aria-label="Browser Agent" aria-hidden="true" inert hidden>
                 <div class="browser-assistant-heading">
                   <div><span class="assistant-spark feather-icon" data-feather="zap" aria-hidden="true"></span><strong>Browser Agent</strong></div>
@@ -345,23 +344,32 @@
                   <div id="aiForm">
                     <div id="assistantConversation" class="assistant-conversation" role="log" aria-label="Browser task activity" aria-live="polite"></div>
                     <section id="paymentApprovalPanel" class="payment-approval-panel" role="dialog" aria-labelledby="paymentApprovalTitle" hidden>
-                      <h3 id="paymentApprovalTitle">Approve payment or order?</h3>
-                      <p>Jarvis paused before submitting this payment/order. This approval applies to one submission only.</p>
+                      <h3 id="paymentApprovalTitle">Approve this action?</h3>
+                      <p>Jarvis paused before a sensitive or irreversible browser action. Approval applies to this action only.</p>
                       <dl>
-                        <div><dt>Merchant</dt><dd id="paymentApprovalMerchant"></dd></div>
-                        <div><dt>Amount</dt><dd id="paymentApprovalAmount"></dd></div>
+                        <div><dt>Website</dt><dd id="paymentApprovalMerchant"></dd></div>
+                        <div id="approvalAmountRow"><dt>Amount</dt><dd id="paymentApprovalAmount"></dd></div>
                         <div><dt>Action</dt><dd id="paymentApprovalAction"></dd></div>
                       </dl>
                       <p class="payment-approval-warning">Jarvis will not enter card details, passwords, or one-time codes.</p>
                       <div class="payment-approval-controls">
-                        <button id="denyPaymentButton" class="subtle-button" type="button">Stop before payment</button>
-                        <button id="approvePaymentButton" class="primary-button" type="button">Approve this submission</button>
+                        <button id="denyPaymentButton" class="subtle-button" type="button">Stop this action</button>
+                        <button id="approvePaymentButton" class="primary-button" type="button">Approve this action</button>
                       </div>
                     </section>
                     <form id="ai-form" autocomplete="off" onsubmit="event.preventDefault(); return false;">
+                      <section id="ollamaConnectionStatus" class="ollama-connection-status" role="status" aria-live="polite" data-state="checking">
+                        <div class="ollama-connection-heading">
+                          <span id="ollamaConnectionState" class="ollama-connection-state">Checking</span>
+                          <button id="checkOllamaConnectionButton" class="subtle-button" type="button">Check connection</button>
+                        </div>
+                        <p id="ollamaConnectionDetails">Checking the configured Ollama server…</p>
+                        <small id="ollamaConnectionLastResult">No health check completed yet.</small>
+                      </section>
                       <div class="statusBlock" role="status" aria-live="polite">
                         <img src="./icon/logo.svg" alt="" />
                         <p id="statusText">Ready when you are</p>
+                        <span id="agentTaskTimer" class="agent-task-timer" aria-live="off" hidden></span>
                       </div>
                       <div class="cmd-box">
                         <textarea

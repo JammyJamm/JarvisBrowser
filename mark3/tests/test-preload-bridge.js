@@ -4,6 +4,8 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
+globalThis.__jarvisValidationMarkInitialized?.();
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const preloadPath = path.join(root, "main", "preload.js");
 const source = await fs.readFile(preloadPath, "utf8");
@@ -34,6 +36,8 @@ vm.runInNewContext(source, {
 
 assert.equal(typeof exposed.electronAPI.resizeBrowser, "function");
 assert.equal(typeof exposed.captureAPI.runOcr, "function");
+assert.equal(typeof exposed.pageAgentAPI.getOllamaConfig, "function");
+assert.equal(typeof exposed.pageAgentAPI.checkOllama, "function");
 assert.equal(typeof exposed.pageAgentAPI.runTask, "function");
 assert.equal(typeof exposed.pageAgentAPI.cancelTask, "function");
 assert.equal(typeof exposed.pageAgentAPI.respondToPaymentApproval, "function");
@@ -42,6 +46,8 @@ assert.equal(typeof exposed.pageAgentAPI.onPaymentApprovalRequired, "function");
 
 await exposed.electronAPI.resizeBrowser();
 await exposed.captureAPI.runOcr({ language: "eng" });
+await exposed.pageAgentAPI.getOllamaConfig();
+await exposed.pageAgentAPI.checkOllama();
 await exposed.pageAgentAPI.runTask({ command: "Inspect this page" });
 await exposed.pageAgentAPI.cancelTask("task-1");
 await exposed.pageAgentAPI.respondToPaymentApproval("payment-1", false);
@@ -51,6 +57,8 @@ assert.deepEqual(
   [
     "resize-browser",
     "capture:run-ocr",
+    "agent:ollama-config",
+    "agent:ollama-health",
     "agent:run-task",
     "agent:cancel-task",
     "agent:payment-approval-response",

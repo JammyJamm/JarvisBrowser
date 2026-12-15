@@ -138,6 +138,8 @@ contextBridge.exposeInMainWorld("pageAgentAPI", {
   getCurrentPage: () => ipcRenderer.invoke("agent:get-current-page"),
   executeAction: (request) =>
     ipcRenderer.invoke("agent:execute-action", request),
+  getOllamaConfig: () => ipcRenderer.invoke("agent:ollama-config"),
+  checkOllama: () => ipcRenderer.invoke("agent:ollama-health"),
   runTask: (request) => ipcRenderer.invoke("agent:run-task", request),
   cancelTask: (taskId) =>
     ipcRenderer.invoke("agent:cancel-task", { taskId }),

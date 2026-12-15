@@ -11,18 +11,60 @@
   const input = document.getElementById("cmd");
   const submitButton = document.getElementById("submitCmdBtn");
   const stopButton = document.getElementById("stopAgentTaskBtn");
+  const taskTimer = document.getElementById("agentTaskTimer");
   const taskLog = document.getElementById("assistantConversation");
+  const ollamaConnectionStatus = document.getElementById("ollamaConnectionStatus");
+  const ollamaConnectionState = document.getElementById("ollamaConnectionState");
+  const ollamaConnectionDetails = document.getElementById("ollamaConnectionDetails");
+  const ollamaConnectionLastResult = document.getElementById("ollamaConnectionLastResult");
+  const checkOllamaConnectionButton = document.getElementById(
+    "checkOllamaConnectionButton",
+  );
   const approvalPanel = document.getElementById("paymentApprovalPanel");
   const approvalMerchant = document.getElementById("paymentApprovalMerchant");
   const approvalAmount = document.getElementById("paymentApprovalAmount");
+  const approvalAmountRow = document.getElementById("approvalAmountRow");
   const approvalAction = document.getElementById("paymentApprovalAction");
   const approveButton = document.getElementById("approvePaymentButton");
   const denyButton = document.getElementById("denyPaymentButton");
 
   let isExecuting = false;
   let activeTaskId = "";
+  let taskStartedAt = 0;
+  let taskTimerInterval = null;
   let pendingApproval = null;
+  let lastOllamaHealthResult = "";
   const taskCards = new Map();
+
+  function formatTaskDuration(milliseconds) {
+    const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    const pad = (value) => String(value).padStart(2, "0");
+    return hours
+      ? `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+      : `${pad(minutes)}:${pad(seconds)}`;
+  }
+
+  function renderTaskTimer() {
+    if (!taskTimer || !taskStartedAt) return;
+    taskTimer.textContent = formatTaskDuration(performance.now() - taskStartedAt);
+    taskTimer.hidden = false;
+  }
+
+  function startTaskTimer() {
+    if (taskTimerInterval) clearInterval(taskTimerInterval);
+    taskStartedAt = performance.now();
+    renderTaskTimer();
+    taskTimerInterval = setInterval(renderTaskTimer, 1000);
+  }
+
+  function stopTaskTimer() {
+    if (taskTimerInterval) clearInterval(taskTimerInterval);
+    taskTimerInterval = null;
+    renderTaskTimer();
+  }
 
   function recordArchitectureActivity(message, state = "info") {
     window.dispatchEvent(
@@ -60,6 +102,73 @@
     const block = status?.closest(".statusBlock");
     if (block) block.hidden = true;
     if (status) status.textContent = "";
+  }
+
+  function setOllamaConnectionStatus(result = {}) {
+    if (!ollamaConnectionStatus) return;
+    const state = String(result.status || "disconnected");
+    const stateLabels = {
+      checking: "Checking",
+      connected: "Connected",
+      disconnected: "Disconnected",
+      model_unavailable: "Model unavailable",
+    };
+    const serverUrl = String(result.baseUrl || result.serverUrl || "Configured server");
+    const model = String(result.model || "Configured model");
+    const latency = Number.isFinite(result.latencyMs)
+      ? ` · ${result.latencyMs} ms`
+      : "";
+    ollamaConnectionStatus.dataset.state = state;
+    if (ollamaConnectionState) {
+      ollamaConnectionState.textContent = stateLabels[state] || "Disconnected";
+    }
+    if (ollamaConnectionDetails) {
+      ollamaConnectionDetails.textContent = `Server ${serverUrl} · Model ${model}${latency}`;
+    }
+    if (state === "checking") {
+      if (ollamaConnectionLastResult && !lastOllamaHealthResult) {
+        ollamaConnectionLastResult.textContent = "Health check in progress…";
+      }
+    } else {
+      const checkedAt = result.checkedAt
+        ? new Date(result.checkedAt).toLocaleString()
+        : new Date().toLocaleString();
+      lastOllamaHealthResult =
+        result.error ||
+        (state === "connected"
+          ? "Server reachable; configured model is available."
+          : "The configured Ollama server is unavailable.");
+      if (ollamaConnectionLastResult) {
+        ollamaConnectionLastResult.textContent =
+          `Last check ${checkedAt}: ${lastOllamaHealthResult}`;
+      }
+    }
+    if (checkOllamaConnectionButton) {
+      checkOllamaConnectionButton.disabled = state === "checking";
+    }
+  }
+
+  async function checkOllamaConnection() {
+    setOllamaConnectionStatus({ status: "checking" });
+    try {
+      if (typeof window.pageAgentAPI?.checkOllama !== "function") {
+        throw new Error("Ollama connection checks are unavailable in this window.");
+      }
+      if (typeof window.pageAgentAPI.getOllamaConfig === "function") {
+        const config = await window.pageAgentAPI.getOllamaConfig();
+        setOllamaConnectionStatus({ status: "checking", ...config });
+      }
+      const result = await window.pageAgentAPI.checkOllama();
+      setOllamaConnectionStatus(result);
+      return result;
+    } catch (error) {
+      const result = {
+        status: "disconnected",
+        error: error?.message || "Ollama health check failed.",
+      };
+      setOllamaConnectionStatus(result);
+      return result;
+    }
   }
 
   function logToPanel(message, details = null) {
@@ -114,13 +223,121 @@
     const steps = document.createElement("ol");
     steps.className = "agent-task-steps";
 
-    card.append(heading, request, status, steps);
+    const trace = document.createElement("details");
+    trace.className = "agent-task-trace";
+    trace.hidden = true;
+    const traceHeading = document.createElement("summary");
+    traceHeading.textContent = "Execution timings";
+    const traceEntries = document.createElement("ol");
+    trace.append(traceHeading, traceEntries);
+
+    card.append(heading, request, status, steps, trace);
     taskLog.appendChild(card);
     taskLog.scrollTop = taskLog.scrollHeight;
 
-    const task = { card, status, steps, stepItems: new Map() };
+    const task = {
+      card,
+      status,
+      steps,
+      stepItems: new Map(),
+      trace,
+      traceEntries,
+      traceItems: new Map(),
+    };
     taskCards.set(taskId, task);
     return task;
+  }
+
+  function updateTaskTrace(task, progress) {
+    const stageNames = {
+      ollama_runtime: "Ollama runtime",
+      page_snapshot: "Page snapshot",
+      planner: "Planner total",
+      llm_generation: "LLM response",
+      plan_validation: "Plan validation",
+      payment_approval_wait: "User approval wait",
+      user_approval_wait: "User approval wait",
+      upload_file_selection: "File selection",
+      page_revalidation: "Page revalidation",
+      tool_execution: "Browser tool execution",
+      page_verification: "Page verification",
+      goal_verification: "Goal verification",
+      task_verification: "Task outcome check",
+      result_processing: "Result processing",
+    };
+    const step = Number.isInteger(progress.step) ? progress.step : 0;
+    const attempt = Number.isInteger(progress.attempt) ? progress.attempt : 1;
+    const key = `${step}:${progress.stage}:${attempt}:${progress.purpose || ""}`;
+    let record = task.traceItems.get(key);
+    if (!record) {
+      const item = document.createElement("li");
+      record = { item, metrics: "" };
+      item.textContent = `Step ${step} · ${stageNames[progress.stage] || progress.stage}: running…`;
+      task.traceItems.set(key, record);
+      task.traceEntries.appendChild(item);
+    }
+
+    task.trace.hidden = false;
+    if (progress.phase === "metrics") {
+      if (progress.stage === "ollama_runtime") {
+        record.metrics = [
+          `${progress.model || "Configured model"}${progress.loaded ? " loaded" : " not loaded"}`,
+          `keep-alive ${progress.keepAlive || "unknown"}`,
+          progress.expiresAt
+            ? `expires ${new Date(progress.expiresAt).toLocaleTimeString()}`
+            : "",
+          progress.accelerator || "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+      } else {
+        const tokenCount =
+          Number.isFinite(progress.promptTokens) &&
+          Number.isFinite(progress.generatedTokens)
+            ? `${progress.promptTokens} prompt / ${progress.generatedTokens} generated tokens`
+            : `${progress.promptChars || 0} prompt characters; token counts unavailable`;
+        const timings = [
+          Number.isFinite(progress.modelLoadMs)
+            ? `load ${progress.modelLoadMs} ms`
+            : "",
+          Number.isFinite(progress.promptEvalMs)
+            ? `prompt eval ${progress.promptEvalMs} ms`
+            : "",
+          Number.isFinite(progress.generationMs)
+            ? `generation ${progress.generationMs} ms`
+            : "",
+          Number.isFinite(progress.tokensPerSecond)
+            ? `${progress.tokensPerSecond} tokens/s`
+            : "",
+        ].filter(Boolean);
+        record.metrics = `${progress.model || "Ollama"} · ${tokenCount}${timings.length ? ` · ${timings.join(" · ")}` : ""}`;
+      }
+      record.item.textContent = `Step ${step} · ${stageNames[progress.stage] || progress.stage}: ${record.metrics}`;
+      record.item.dataset.state = "success";
+    } else if (progress.phase === "unavailable") {
+      record.item.textContent = `${stageNames[progress.stage] || progress.stage}: ${progress.message || "Diagnostics unavailable."}`;
+      record.item.dataset.state = "unavailable";
+    } else if (progress.phase === "completed") {
+      const duration = Number.isFinite(progress.elapsedMs)
+        ? progress.elapsedMs >= 1000
+          ? `${(progress.elapsedMs / 1000).toFixed(2)} s`
+          : `${progress.elapsedMs} ms`
+        : "duration unavailable";
+      const outcome = progress.outcome && progress.outcome !== "success"
+        ? ` (${progress.outcome})`
+        : "";
+      const metrics = record.metrics ? ` · ${record.metrics}` : "";
+      record.item.textContent = `Step ${step} · ${stageNames[progress.stage] || progress.stage}: ${duration}${outcome}${metrics}`;
+      record.item.dataset.state = progress.outcome || "success";
+    } else {
+      record.item.dataset.state = "running";
+      if (progress.stage === "llm_generation") {
+        task.status.textContent = "Planner is generating an action sequence…";
+      } else if (progress.stage === "tool_execution") {
+        task.status.textContent = "Waiting for the browser action to finish…";
+      }
+    }
+    if (taskLog) taskLog.scrollTop = taskLog.scrollHeight;
   }
 
   function addTaskStep(task, message, step = null, state = "info") {
@@ -152,9 +369,19 @@
     const task = taskCards.get(progress.taskId);
     if (!task) return;
 
-    if (progress.state === "planned") {
+    if (progress.state === "ollama_health") {
+      setOllamaConnectionStatus(progress);
+      if (progress.status === "checking") {
+        task.status.textContent = "Checking the configured Ollama server…";
+      }
+    } else if (progress.state === "trace") {
+      updateTaskTrace(task, progress);
+    } else if (progress.state === "planned") {
       addTaskStep(task, progress.message, progress.step, "planned");
-      task.status.textContent = "Plan ready. Waiting to execute the next step…";
+      task.status.textContent =
+        progress.planLength > 1
+          ? `Plan ready (${progress.planLength} actions). Waiting to execute…`
+          : "Plan ready. Waiting to execute the next step…";
     } else if (progress.state === "planner_retry") {
       addTaskStep(task, progress.message);
     } else if (progress.state === "working") {
@@ -166,19 +393,44 @@
         "yes",
       );
     } else if (progress.state === "waiting_for_payment_approval") {
-      task.status.textContent = "Waiting for your approval before payment or order submission.";
+      task.status.textContent = progress.message || "Waiting for your approval before continuing.";
       updateArchitectureCondition(
         "approval",
         5,
-        "Payment approval is required before the final submission.",
+        "User approval is required before this action.",
         "yes",
       );
+    } else if (progress.state === "waiting_for_user_approval") {
+      task.status.textContent = progress.message || "Waiting for your approval before continuing.";
+      updateArchitectureCondition(
+        "approval",
+        5,
+        "User approval is required before this action.",
+        "yes",
+      );
+    } else if (progress.state === "task_state") {
+      if (
+        ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "BLOCKED"].includes(
+          progress.taskState,
+        )
+      ) {
+        task.status.hidden = true;
+      } else {
+        task.status.textContent = progress.message || "Working on the requested task…";
+      }
     } else if (progress.state === "step_complete") {
       addTaskStep(
         task,
         progress.message || `Completed step ${progress.step}.`,
         progress.step,
         "complete",
+      );
+    } else if (progress.state === "step_skipped") {
+      addTaskStep(
+        task,
+        progress.message || "Deferred until the page is re-planned.",
+        progress.step,
+        "skipped",
       );
     } else if (
       progress.state === "ocr_running" ||
@@ -205,13 +457,17 @@
     if (approvalAmount) {
       approvalAmount.textContent = request.amount || "Amount not detected";
     }
+    if (approvalAmountRow) approvalAmountRow.hidden = !request.amount;
     if (approvalAction) {
       approvalAction.textContent =
         request.action || "Submit this payment or order";
     }
     approvalPanel.hidden = false;
     approveButton?.focus();
-    setStatus("The task is paused for payment approval.", "working");
+    setStatus(
+      `The task is paused for approval before ${request.action || "this action"}.`,
+      "working",
+    );
   }
 
   async function respondToPaymentApproval(approved) {
@@ -227,8 +483,8 @@
       );
       setStatus(
         approved
-          ? "Approval received for this one payment/order action."
-          : "Stopped before payment or order submission.",
+          ? "Approval received for this action."
+          : "Stopped before this action.",
         approved ? "working" : "ready",
       );
     } catch (error) {
@@ -256,6 +512,7 @@
     const task = appendTaskCard(taskId, command);
     if (submitButton) submitButton.disabled = true;
     if (stopButton) stopButton.hidden = false;
+    startTaskTimer();
     updateArchitectureCondition(
       "planning",
       2,
@@ -266,49 +523,46 @@
 
     try {
       const result = await window.pageAgentAPI.runTask({ taskId, command });
-      if (!result?.success) {
+      if (!result || (!result.success && !result.taskState)) {
         throw new Error(result?.error || "The browser task did not complete.");
       }
 
       if (task) {
-        task.status.textContent = result.cancelled
-          ? "Task stopped."
-          : result.limitReached
-          ? "Stopped at the browser-task safety limit."
-          : result.paymentDeclined
-            ? "Stopped before payment or order submission."
-            : "Task complete.";
+        task.status.hidden = true;
+        if (
+          ["PARTIALLY_COMPLETED", "BLOCKED"].includes(result.taskState) ||
+          result.paymentDeclined
+        ) {
+          markPendingSteps(task, "paused");
+        } else if (result.taskState === "FAILED") {
+          markPendingSteps(task, "failed");
+        }
         const reply = document.createElement("p");
         reply.className = "agent-task-result";
-        reply.textContent = result.reply || "Task complete.";
+        reply.textContent = result.reply || "I couldn't verify the requested outcome.";
         task.card.appendChild(reply);
-        if (result.paymentDeclined) markPendingSteps(task, "paused");
       }
       updateArchitectureCondition(
         result.cancelled
           ? "cancelled"
-          : result.paymentDeclined
-            ? "approval-declined"
-            : "complete",
+          : result.taskState === "COMPLETED" || (!result.taskState && result.success)
+            ? "complete"
+            : result.taskState === "BLOCKED"
+              ? "approval-declined"
+              : result.taskState === "FAILED"
+                ? "error"
+                : "partial",
         6,
-        result.paymentApproved
-          ? "The approved payment action was submitted; verify the page confirmation."
-          : result.reply || "Browser task complete.",
+        result.reply || "The requested outcome could not be verified.",
         "yes",
       );
       setStatus(
-        result.cancelled
-          ? "Browser task stopped."
-          : result.limitReached
-          ? "Safety limit reached — review the current page."
-          : result.paymentDeclined
-            ? "Stopped before payment."
-            : "Task complete.",
-        result.limitReached ? "error" : "ready",
+        result.reply || "The requested outcome could not be verified.",
+        result.success ? "ready" : "error",
       );
       logToPanel(
-        result.cancelled ? "Task stopped" : "Task finished",
-        result.reply || "Task complete.",
+        result.cancelled ? "Task stopped" : "Task result",
+        result.reply || "The requested outcome could not be verified.",
       );
     } catch (error) {
       const cancelled = error?.name === "AbortError";
@@ -319,7 +573,7 @@
         failure.className = "agent-task-result agent-task-error";
         failure.textContent = cancelled
           ? "Stopped by user."
-          : error?.message || "The browser task failed.";
+          : `I couldn't complete the requested task because ${error?.message || "the browser encountered an unexpected error."}`;
         task.card.appendChild(failure);
       }
       updateArchitectureCondition(
@@ -328,11 +582,14 @@
         error?.message || "The browser task failed.",
       );
       setStatus(
-        cancelled ? "Browser task stopped." : "Unable to complete browser task.",
+        cancelled
+          ? "Browser task stopped."
+          : `I couldn't complete the requested task because ${error?.message || "the browser encountered an unexpected error."}`,
         cancelled ? "ready" : "error",
       );
       logToPanel(cancelled ? "Task stopped" : "Task failed", error?.message || error);
     } finally {
+      stopTaskTimer();
       pendingApproval = null;
       if (approvalPanel) approvalPanel.hidden = true;
       if (submitButton) submitButton.disabled = false;
@@ -370,6 +627,9 @@
   });
 
   stopButton?.addEventListener("click", stopCurrentTask);
+  checkOllamaConnectionButton?.addEventListener("click", () => {
+    void checkOllamaConnection();
+  });
   approveButton?.addEventListener("click", () => {
     respondToPaymentApproval(true);
   });
@@ -392,6 +652,7 @@
 
   window.handleAISubmit = handleUserTask;
   window.executeUserCommand = handleUserTask;
+  void checkOllamaConnection();
 
   if (window.aiState) {
     window.aiState.ready = true;

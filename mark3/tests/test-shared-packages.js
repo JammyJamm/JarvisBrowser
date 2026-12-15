@@ -26,6 +26,8 @@ import { SettingsManager } from "../packages/settings/src/index.js";
 import { DownloadsManager } from "../packages/downloads/src/index.js";
 import { checkForCompatibleWebUpdate } from "../packages/shared-ui/src/ota-updater.js";
 
+globalThis.__jarvisValidationMarkInitialized?.();
+
 async function runTests() {
   console.log("--- Starting Shared Packages Unit Tests ---");
 

@@ -37,10 +37,12 @@ const { captureFullPage } = require("../main/capture/full-page-capture.js");
 const { renderScannedPdfPages } = require("../main/capture/scanned-pdf-renderer.js");
 const { PageIntelligenceService } = require("../main/capture/intelligence-service.js");
 
+globalThis.__jarvisValidationMarkInitialized?.();
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function runWorkerJob(type, payload, { cancelAfterMs = null } = {}) {
-  return new Promise((resolve, reject) => {
+  const run = () => new Promise((resolve, reject) => {
     const worker = new Worker(path.resolve(__dirname, "../main/capture/ocr-worker.js"));
     const jobId = `test_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const progressEvents = [];
@@ -65,6 +67,9 @@ function runWorkerJob(type, payload, { cancelAfterMs = null } = {}) {
       }, cancelAfterMs);
     }
   });
+  return globalThis.__jarvisMeasureValidation
+    ? globalThis.__jarvisMeasureValidation(`ocr_worker_${type}`, run)
+    : run();
 }
 
 function buildMinimalPdfBuffer(text) {
@@ -321,22 +326,41 @@ async function runTests() {
 
     // PDF extraction test
     assert.strictEqual(isPdfUrl(`${baseUrl}/sample.pdf`), true);
-    const pdfData = await extractPdfFromUrl(`${baseUrl}/sample.pdf`);
+    const pdfData = globalThis.__jarvisMeasureValidation
+      ? await globalThis.__jarvisMeasureValidation(
+          "pdf_text_extraction",
+          () => extractPdfFromUrl(`${baseUrl}/sample.pdf`),
+        )
+      : await extractPdfFromUrl(`${baseUrl}/sample.pdf`);
     assert.strictEqual(pdfData.isPdf, true);
     assert.strictEqual(pdfData.pageCount, 1);
     assert(pdfData.text.includes("Jarvis PDF Extraction Works"));
     console.log("  PASSED real PDF text extraction via pdfjs-dist");
 
     // Browser capture + DOM extraction tests via Playwright Chromium
-    const browser = await chromium.launch({ headless: true });
+    const browser = globalThis.__jarvisMeasureValidation
+      ? await globalThis.__jarvisMeasureValidation("browser_initialization", () =>
+          chromium.launch({ headless: true }),
+        )
+      : await chromium.launch({ headless: true });
     try {
       const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
       await page.goto(`${baseUrl}/long-lazy`, { waitUntil: "load" });
       const shim = createPlaywrightWebContentsShim(page);
 
       // DOM Extraction
-      const domScript = await buildDomExtractionScript();
-      const dom = await page.evaluate((code) => (0, eval)(code), domScript);
+      const domScript = globalThis.__jarvisMeasureValidation
+        ? await globalThis.__jarvisMeasureValidation(
+            "dom_extraction_script_generation",
+            () => buildDomExtractionScript(),
+          )
+        : await buildDomExtractionScript();
+      const dom = globalThis.__jarvisMeasureValidation
+        ? await globalThis.__jarvisMeasureValidation(
+            "dom_validation",
+            () => page.evaluate((code) => (0, eval)(code), domScript),
+          )
+        : await page.evaluate((code) => (0, eval)(code), domScript);
       assert.strictEqual(dom.metadata.title, "Long Lazy & Table Page");
       assert.strictEqual(dom.tables.length, 1);
       assert.strictEqual(dom.tables[0].rows[1][1], "1550");
@@ -346,20 +370,24 @@ async function runTests() {
 
       // Multi-page Scanned PDF Rendering + PageIntelligenceService integration
       const pdfRenderPath = path.join(tempRoot, "scanned-pdf-stitched.png");
-      const renderedPdf = await renderScannedPdfPages({
-        url: `${baseUrl}/sample.pdf`,
-        runWorkerTask: async (type, payload) => (await runWorkerJob(type, payload)).result,
-        targetPath: pdfRenderPath,
-        customRenderRunner: async (renderUrl) => {
-          const pdfPage = await browser.newPage({ viewport: { width: 1000, height: 1200 } });
-          try {
-            await pdfPage.goto(renderUrl, { waitUntil: "networkidle" });
-            return await pdfPage.evaluate(() => window.__jarvisRenderPdfPages());
-          } finally {
-            await pdfPage.close();
-          }
-        },
-      });
+      const renderPdf = () =>
+        renderScannedPdfPages({
+          url: `${baseUrl}/sample.pdf`,
+          runWorkerTask: async (type, payload) => (await runWorkerJob(type, payload)).result,
+          targetPath: pdfRenderPath,
+          customRenderRunner: async (renderUrl) => {
+            const pdfPage = await browser.newPage({ viewport: { width: 1000, height: 1200 } });
+            try {
+              await pdfPage.goto(renderUrl, { waitUntil: "networkidle" });
+              return await pdfPage.evaluate(() => window.__jarvisRenderPdfPages());
+            } finally {
+              await pdfPage.close();
+            }
+          },
+        });
+      const renderedPdf = globalThis.__jarvisMeasureValidation
+        ? await globalThis.__jarvisMeasureValidation("scanned_pdf_render", renderPdf)
+        : await renderPdf();
       assert.strictEqual(renderedPdf.method, "scanned-pdf-render");
       assert.strictEqual(renderedPdf.pagesRendered, 1);
       assert(renderedPdf.height > 800, `Expected rendered PDF height > 800, got ${renderedPdf.height}`);
@@ -371,17 +399,21 @@ async function runTests() {
           getURL: () => `${baseUrl}/sample.pdf`,
           getTitle: () => "Sample PDF",
         };
-        const pdfState = await intelSvc.captureFullPage(pdfWebContentsShim, {}, {
-          customPdfRenderRunner: async (renderUrl) => {
-            const pdfPage = await browser.newPage({ viewport: { width: 1000, height: 1200 } });
-            try {
-              await pdfPage.goto(renderUrl, { waitUntil: "networkidle" });
-              return await pdfPage.evaluate(() => window.__jarvisRenderPdfPages());
-            } finally {
-              await pdfPage.close();
-            }
-          },
-        });
+        const capturePdf = () =>
+          intelSvc.captureFullPage(pdfWebContentsShim, {}, {
+            customPdfRenderRunner: async (renderUrl) => {
+              const pdfPage = await browser.newPage({ viewport: { width: 1000, height: 1200 } });
+              try {
+                await pdfPage.goto(renderUrl, { waitUntil: "networkidle" });
+                return await pdfPage.evaluate(() => window.__jarvisRenderPdfPages());
+              } finally {
+                await pdfPage.close();
+              }
+            },
+          });
+        const pdfState = globalThis.__jarvisMeasureValidation
+          ? await globalThis.__jarvisMeasureValidation("pdf_page_capture", capturePdf)
+          : await capturePdf();
         assert.strictEqual(pdfState.screenshot.method, "scanned-pdf-render");
       } finally {
         await intelSvc.dispose();
@@ -441,22 +473,30 @@ async function runTests() {
 
       // CDP Full-Page Capture
       const cdpShotPath = path.join(tempRoot, "cdp-full.png");
-      const cdpShot = await captureFullPage({
-        webContents: shim,
-        targetPath: cdpShotPath,
-        runWorkerTask: async (type, payload) => (await runWorkerJob(type, payload)).result,
-      });
+      const captureCdp = () =>
+        captureFullPage({
+          webContents: shim,
+          targetPath: cdpShotPath,
+          runWorkerTask: async (type, payload) => (await runWorkerJob(type, payload)).result,
+        });
+      const cdpShot = globalThis.__jarvisMeasureValidation
+        ? await globalThis.__jarvisMeasureValidation("cdp_full_page_capture", captureCdp)
+        : await captureCdp();
       assert.strictEqual(cdpShot.method, "cdp-full-page");
       assert(cdpShot.height > 2600, `Expected full page height > 2600, got ${cdpShot.height}`);
 
       // Scroll-and-Stitch Capture
       const stitchFullPath = path.join(tempRoot, "scroll-stitch-full.png");
-      const stitchFull = await captureFullPage({
-        webContents: shim,
-        targetPath: stitchFullPath,
-        forceScrollStitch: true,
-        runWorkerTask: async (type, payload) => (await runWorkerJob(type, payload)).result,
-      });
+      const captureStitch = () =>
+        captureFullPage({
+          webContents: shim,
+          targetPath: stitchFullPath,
+          forceScrollStitch: true,
+          runWorkerTask: async (type, payload) => (await runWorkerJob(type, payload)).result,
+        });
+      const stitchFull = globalThis.__jarvisMeasureValidation
+        ? await globalThis.__jarvisMeasureValidation("scroll_stitch_capture", captureStitch)
+        : await captureStitch();
       assert.strictEqual(stitchFull.method, "scroll-stitch");
       assert(stitchFull.tileCount >= 3, `Expected multiple stitched tiles, got ${stitchFull.tileCount}`);
       assert(stitchFull.height >= 2600, `Expected stitched height >= 2600, got ${stitchFull.height}`);

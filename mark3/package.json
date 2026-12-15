@@ -12,6 +12,7 @@
     "ollama": "node scripts/ensure-ollama.js",
     "dev": "concurrently -k \"npm run backend\" \"npm run ollama\" \"npm start\"",
     "test": "node tests/run-all-tests.js",
+    "validate": "node tests/validate.js",
     "build": "npm run build:ui",
     "build:ui": "npm --workspace=@jarvis/shared-ui run build",
     "desktop:start": "npm run build:ui && electron .",

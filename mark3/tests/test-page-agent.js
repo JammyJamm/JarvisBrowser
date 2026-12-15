@@ -7,6 +7,8 @@ import {
   inspectAllowedPage,
 } from "../backend/page-agent.js";
 
+globalThis.__jarvisValidationMarkInitialized?.();
+
 async function main() {
   const allowedOrigins = new Set(["http://127.0.0.1:4173"]);
   assert.throws(
