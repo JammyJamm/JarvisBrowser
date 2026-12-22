@@ -36,6 +36,9 @@ vm.runInNewContext(source, {
 
 assert.equal(typeof exposed.electronAPI.resizeBrowser, "function");
 assert.equal(typeof exposed.captureAPI.runOcr, "function");
+assert.equal(typeof exposed.myDocumentsAPI.uploadFile, "function");
+assert.equal(typeof exposed.myDocumentsAPI.downloadFile, "function");
+assert.equal(typeof exposed.myDocumentsAPI.onUploadProgress, "function");
 assert.equal(typeof exposed.pageAgentAPI.getOllamaConfig, "function");
 assert.equal(typeof exposed.pageAgentAPI.checkOllama, "function");
 assert.equal(typeof exposed.pageAgentAPI.runTask, "function");
@@ -46,6 +49,8 @@ assert.equal(typeof exposed.pageAgentAPI.onPaymentApprovalRequired, "function");
 
 await exposed.electronAPI.resizeBrowser();
 await exposed.captureAPI.runOcr({ language: "eng" });
+await exposed.myDocumentsAPI.uploadFile({ fileName: "plan.pdf" });
+await exposed.myDocumentsAPI.downloadFile("file-1");
 await exposed.pageAgentAPI.getOllamaConfig();
 await exposed.pageAgentAPI.checkOllama();
 await exposed.pageAgentAPI.runTask({ command: "Inspect this page" });
@@ -57,6 +62,8 @@ assert.deepEqual(
   [
     "resize-browser",
     "capture:run-ocr",
+    "my-documents:upload-file",
+    "my-documents:download-file",
     "agent:ollama-config",
     "agent:ollama-health",
     "agent:run-task",

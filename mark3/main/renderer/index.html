@@ -9,6 +9,8 @@
 
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="dashboard.css" />
+    <link rel="stylesheet" href="project-browser.css" />
+    <link rel="stylesheet" href="my-documents.css" />
   </head>
 
   <body>
@@ -21,6 +23,7 @@
         <nav class="primary-nav" aria-label="Main navigation">
           <button class="nav-link" type="button" data-page="dashboard" aria-label="Overview" title="Overview"><span class="nav-icon feather-icon" data-feather="home" aria-hidden="true"></span><span>Overview</span></button>
           <button class="nav-link active" type="button" data-page="browser" aria-current="page" aria-label="Browser" title="Browser"><span class="nav-icon feather-icon" data-feather="globe" aria-hidden="true"></span><span>Browser</span></button>
+          <button class="nav-link" type="button" data-page="projects" aria-label="Project documents" title="Project documents"><span class="nav-icon feather-icon" data-feather="folder" aria-hidden="true"></span><span>Projects</span></button>
           <button class="nav-link" type="button" data-page="agent" aria-label="Page agent" title="Page agent"><span class="nav-icon feather-icon" data-feather="search" aria-hidden="true"></span><span>Page agent</span></button>
           <button class="nav-link" type="button" data-page="architecture" aria-label="Architecture" title="Architecture"><span class="nav-icon feather-icon" data-feather="git-branch" aria-hidden="true"></span><span>Architecture</span></button>
           <button class="nav-link" type="button" data-page="finance" aria-label="Finance" title="Finance"><span class="nav-icon feather-icon" data-feather="dollar-sign" aria-hidden="true"></span><span>Finance</span></button>
@@ -104,6 +107,7 @@
                   <button class="quick-action" type="button" data-url="https://calendar.google.com"><span class="quick-icon quick-icon-violet feather-icon" data-feather="calendar" aria-hidden="true"></span><span>Calendar</span></button>
                   <button class="quick-action" type="button" data-url="https://drive.google.com"><span class="quick-icon quick-icon-blue feather-icon" data-feather="folder" aria-hidden="true"></span><span>Drive</span></button>
                   <button class="quick-action" type="button" data-url="https://github.com"><span class="quick-icon quick-icon-dark feather-icon" data-feather="github" aria-hidden="true"></span><span>GitHub</span></button>
+                  <button class="quick-action project-quick-action" type="button" data-page="projects"><span class="quick-icon quick-icon-violet feather-icon" data-feather="file-text" aria-hidden="true"></span><span>Project documents</span></button>
                 </div>
               </section>
 
@@ -165,6 +169,106 @@
                 <div class="card-heading"><div><p class="eyebrow">SAVED FOR LATER</p><h3>Bookmarks</h3></div><button class="card-edit-button" type="button" data-action="hide-card" aria-label="Hide bookmarks card"><span class="feather-icon" data-feather="minus" aria-hidden="true"></span></button></div>
                 <div id="bookmarkList" class="site-list"></div>
                 <button class="text-link" type="button" data-page="browser">Manage in browser <span class="feather-icon" data-feather="arrow-right" aria-hidden="true"></span></button>
+              </section>
+            </div>
+          </section>
+
+          <section id="projectBrowserPage" class="app-page section-page project-browser-page" data-page-view="projects" hidden>
+            <div class="section-intro project-browser-intro">
+              <div><p class="eyebrow">YOUR PROJECTS</p><h2>Project Browser</h2><p class="muted">Keep drawings, reports, and project files together in secure cloud storage.</p></div>
+              <span class="sample-badge"><span class="feather-icon" data-feather="lock" aria-hidden="true"></span> AUTHENTICATED STORAGE</span>
+            </div>
+            <div id="projectBrowserStatus" class="project-browser-status" role="status" aria-live="polite"></div>
+            <section id="myDocCard" class="dashboard-card my-doc-card" aria-labelledby="myDocTitle">
+              <div class="card-heading">
+                <div><p class="eyebrow">PERSONAL FILES</p><h3 id="myDocTitle">My Doc</h3></div>
+              </div>
+              <p id="myDocStatus" class="my-doc-status" role="status" aria-live="polite"></p>
+              <div id="myDocWorkspace" class="my-doc-workspace" hidden>
+                <div class="my-doc-account"><span>Private Supabase storage · authenticated by the Jarvis backend</span></div>
+                <div class="my-doc-actions">
+                  <form id="myDocCreateFolderForm" class="my-doc-create-folder">
+                    <label class="visually-hidden" for="myDocFolderName">New folder name</label>
+                    <input id="myDocFolderName" name="folderName" type="text" maxlength="50" placeholder="New folder name" required />
+                    <button class="subtle-button" type="submit"><span class="feather-icon" data-feather="folder-plus" aria-hidden="true"></span> Create folder</button>
+                  </form>
+                  <button id="myDocUploadButton" class="primary-button" type="button" disabled><span class="feather-icon" data-feather="upload" aria-hidden="true"></span> Upload files</button>
+                  <input id="myDocFileInput" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.svg,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.rtf,.odt,.ods,.odp,.zip,.dwg,.dxf" hidden />
+                </div>
+                <nav id="myDocFolderNav" class="my-doc-folder-nav" aria-label="My Doc folders">
+                  <button class="my-doc-folder active" type="button" data-my-doc-folder="root"><span class="feather-icon" data-feather="folder" aria-hidden="true"></span> My Doc <span class="my-doc-folder-count" data-folder-count="root">0</span></button>
+                </nav>
+                <nav id="myDocViewNav" class="my-doc-view-nav" aria-label="My Doc views">
+                  <button class="my-doc-view-button" type="button" data-my-doc-view="files" aria-pressed="true">Documents</button>
+                  <button class="my-doc-view-button" type="button" data-my-doc-view="images" aria-pressed="false">Image previews <span id="myDocImageCount" class="my-doc-folder-count">0</span></button>
+                </nav>
+                <div id="myDocDropZone" class="my-doc-drop-zone" tabindex="0" role="button" aria-label="Drop files here or choose files">
+                  <span class="feather-icon" data-feather="upload-cloud" aria-hidden="true"></span>
+                  <div><strong>Drop files here</strong><span>Images, PDFs, Office and project files · max 25 MB per file</span></div>
+                  <button id="myDocBrowseButton" class="subtle-button" type="button">Browse</button>
+                </div>
+                <div id="myDocUploadProgress" class="project-upload-progress" aria-live="polite"></div>
+                <div id="myDocFiles" class="my-doc-gallery" role="list"></div>
+                <section id="myDocImageSection" class="my-doc-image-section" aria-labelledby="myDocImageTitle" hidden>
+                  <div class="my-doc-image-section-heading">
+                    <h4 id="myDocImageTitle">All image previews</h4>
+                    <span id="myDocImageSummary">Across all folders</span>
+                  </div>
+                  <div id="myDocImages" class="my-doc-gallery my-doc-image-gallery" role="list"></div>
+                </section>
+              </div>
+            </section>
+            <div class="project-browser-layout">
+              <aside class="dashboard-card project-browser-sidebar">
+                <form id="projectAuthForm" class="project-auth-form">
+                  <div><p class="eyebrow">FIREBASE ACCOUNT</p><h3 id="projectAuthHeading">Sign in to your projects</h3></div>
+                  <label class="form-field" for="projectAuthEmail">Email<input id="projectAuthEmail" name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+                  <label class="form-field" for="projectAuthPassword">Password<input id="projectAuthPassword" name="password" type="password" autocomplete="current-password" minlength="6" required /></label>
+                  <button id="projectAuthSubmit" class="primary-button" type="submit">Sign in</button>
+                  <button id="projectAuthModeToggle" class="project-text-button" type="button">Create a new account</button>
+                  <p id="projectAuthError" class="project-inline-status" role="status" aria-live="polite"></p>
+                </form>
+                <div id="projectAccountPanel" class="project-account-panel" hidden>
+                  <div class="project-account-heading"><div><p class="eyebrow">SIGNED IN</p><strong id="projectAccountEmail"></strong></div><button id="projectSignOut" class="subtle-button" type="button">Sign out</button></div>
+                  <form id="createProjectForm" class="create-project-form">
+                    <label class="form-field" for="newProjectName">New project<input id="newProjectName" name="name" maxlength="100" placeholder="e.g. North Wing Renovation" required /></label>
+                    <button class="primary-button" type="submit"><span class="feather-icon" data-feather="plus" aria-hidden="true"></span> Create project</button>
+                  </form>
+                  <h3 class="project-list-heading">Your projects</h3>
+                  <div id="projectList" class="project-list" role="list"></div>
+                </div>
+              </aside>
+              <section id="projectDocumentsPanel" class="dashboard-card project-documents-panel" aria-label="Project documents" hidden>
+                <div class="project-documents-heading">
+                  <div><p class="eyebrow">DOCUMENT LIBRARY</p><h3 id="selectedProjectName">Select a project</h3></div>
+                  <button id="projectUploadButton" class="primary-button" type="button" disabled><span class="feather-icon" data-feather="upload" aria-hidden="true"></span> Upload documents</button>
+                  <input id="projectFileInput" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.svg,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.rtf,.odt,.ods,.odp,.zip,.dwg,.dxf" hidden />
+                </div>
+                <nav class="project-folder-nav" aria-label="Project document folders">
+                  <button class="project-folder-button active" type="button" data-project-folder="All files"><span class="feather-icon" data-feather="grid" aria-hidden="true"></span> All files <span id="projectFileCount" class="project-folder-count">0</span></button>
+                  <button class="project-folder-button" type="button" data-project-folder="Drawings"><span class="feather-icon" data-feather="edit-3" aria-hidden="true"></span> Drawings</button>
+                  <button class="project-folder-button" type="button" data-project-folder="PDFs"><span class="feather-icon" data-feather="file-text" aria-hidden="true"></span> PDFs</button>
+                  <button class="project-folder-button" type="button" data-project-folder="Images"><span class="feather-icon" data-feather="image" aria-hidden="true"></span> Images</button>
+                  <button class="project-folder-button" type="button" data-project-folder="Reports"><span class="feather-icon" data-feather="clipboard" aria-hidden="true"></span> Reports</button>
+                  <button class="project-folder-button" type="button" data-project-folder="Other Files"><span class="feather-icon" data-feather="folder" aria-hidden="true"></span> Other Files</button>
+                </nav>
+                <div id="projectDropZone" class="project-drop-zone" tabindex="0" role="button" aria-label="Drop project files here or choose files">
+                  <span class="project-drop-icon feather-icon" data-feather="upload-cloud" aria-hidden="true"></span>
+                  <div><strong>Drop files here to upload</strong><span>PDF, images, Office files, CAD drawings, and more · 25 MB per file</span></div>
+                  <button id="projectBrowseFiles" class="subtle-button" type="button">Browse files</button>
+                </div>
+                <div id="projectUploadProgress" class="project-upload-progress" aria-live="polite"></div>
+                <div class="project-file-toolbar">
+                  <label class="project-search"><span class="feather-icon" data-feather="search" aria-hidden="true"></span><input id="projectDocumentSearch" type="search" placeholder="Search documents" aria-label="Search documents" /></label>
+                  <label class="project-filter-label">Type<select id="projectDocumentFilter" aria-label="Filter by file type"><option value="all">All types</option><option value="pdf">PDF</option><option value="image">Images</option><option value="office">Office documents</option><option value="other">Other files</option></select></label>
+                  <label class="project-filter-label">Sort<select id="projectDocumentSort" aria-label="Sort documents"><option value="date-desc">Newest first</option><option value="date-asc">Oldest first</option><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option></select></label>
+                </div>
+                <div id="projectDocumentList" class="project-document-list" role="list"></div>
+              </section>
+              <section id="projectEmptyState" class="dashboard-card project-empty-state">
+                <span class="feather-icon" data-feather="folder" aria-hidden="true"></span>
+                <h3>Choose or create a project</h3>
+                <p>Project documents stay organized in folders and are only available to authorized project members.</p>
               </section>
             </div>
           </section>
@@ -774,6 +878,20 @@
             </section>
             <p id="foodStatus" class="food-status" role="status" aria-live="polite"></p>
           </section>
+
+    <dialog id="projectFilePreview" class="project-preview-dialog">
+      <div class="project-preview-shell">
+        <div class="project-preview-header"><strong id="projectPreviewTitle"></strong><button id="projectPreviewClose" class="icon-button" type="button" aria-label="Close preview"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button></div>
+        <div class="project-preview-content"><iframe id="projectPreviewPdf" title="PDF document preview" hidden></iframe><img id="projectPreviewImage" alt="" hidden /></div>
+      </div>
+    </dialog>
+
+    <dialog id="myDocPreviewDialog" class="project-preview-dialog">
+      <div class="project-preview-shell">
+        <div class="project-preview-header"><strong id="myDocPreviewTitle"></strong><button id="myDocPreviewClose" class="icon-button" type="button" aria-label="Close My Doc preview"><span class="feather-icon" data-feather="x" aria-hidden="true"></span></button></div>
+        <div class="project-preview-content"><iframe id="myDocPreviewPdf" title="My Doc PDF preview" hidden></iframe><img id="myDocPreviewImage" alt="" hidden /></div>
+      </div>
+    </dialog>
 
     <dialog id="eventDialog" class="event-dialog">
       <form id="eventForm" class="event-form">

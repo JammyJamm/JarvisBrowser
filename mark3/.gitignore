@@ -18,6 +18,7 @@ packages/*/dist
 credentials.json
 backend/auth/credentials.json
 backend/auth/credentials.json.enc
+backend/auth/firebase-service-account.json
 personal-information.json
 .env
 *.keystore

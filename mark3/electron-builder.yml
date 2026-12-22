@@ -14,9 +14,12 @@ files:
   - packages/downloads/**/*
   - database/**/*
   - backend/**/*
+  - "!backend/auth/**"
   - "!backend/node_modules/**"
   - "!backend/playwright-mcp/**"
   - "!external/**"
+  - "!**/.env"
+  - "!**/.env.*"
   - personal-information.example.json
   - package.json
 asar: true

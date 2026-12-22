@@ -254,6 +254,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
   const pages = new Set([
     "dashboard",
     "browser",
+    "projects",
     "finance",
     "health",
     "calendar",
@@ -2035,6 +2036,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     if (window.jarvisCore?.tabStore) {
       window.jarvisCore.tabStore.setVisible(name === "browser").catch(() => {});
     }
+    window.dispatchEvent(new CustomEvent("jarvis:page-changed", { detail: { page: name } }));
 
     if (name === "dashboard") renderHome();
     if (name === "finance") {

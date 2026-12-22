@@ -523,6 +523,155 @@
   margin-bottom: 20px;
 }
 
+.round-comparison-board {
+  margin-top: 20px;
+}
+
+.round-comparison-table {
+  width: max-content !important;
+  min-width: 0 !important;
+  table-layout: fixed;
+}
+
+.round-comparison-table th,
+.round-comparison-table td {
+  box-sizing: border-box;
+  width: 60px !important;
+  min-width: 60px !important;
+  max-width: 60px !important;
+  padding: 0 !important;
+}
+
+.round-comparison-table td {
+  height: 60px !important;
+  vertical-align: middle !important;
+}
+
+.round-comparison-grid-cell {
+  height: 60px !important;
+  min-height: 60px !important;
+  justify-content: center;
+}
+
+.round-comparison-number-wrap {
+  position: relative;
+  display: inline-flex;
+  box-sizing: border-box;
+  width: 60px;
+  height: 60px;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 10px;
+}
+
+.round-comparison-chip {
+  position: absolute !important;
+  z-index: 1;
+  bottom: 10px;
+  left: 50%;
+  min-width: 0 !important;
+  height: 18px !important;
+  padding: 0 !important;
+  border-radius: 9px !important;
+  font-size: 7px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  transform: translate(-50%, 50%);
+  white-space: nowrap;
+  text-transform: capitalize;
+}
+
+.round-comparison-chip .MuiChip-label {
+  padding-right: 6px !important;
+  padding-left: 6px !important;
+}
+
+.round-comparison-number-wrap.has-outcome.has-comparison-status
+  .round-comparison-chip {
+  left: 0;
+  transform: translate(0, 50%);
+}
+
+.round-comparison-number-wrap.has-outcome.has-comparison-status
+  .round-comparison-chip
+  .MuiChip-label,
+.round-comparison-number-wrap.has-outcome .round-comparison-outcome-chip
+  .MuiChip-label {
+  padding-right: 2px !important;
+  padding-left: 2px !important;
+}
+
+.round-comparison-outcome-chip {
+  position: absolute !important;
+  z-index: 1;
+  right: 0;
+  top: 10px;
+  min-width: 0 !important;
+  height: 18px !important;
+  padding: 0 !important;
+  border-radius: 9px !important;
+  font-size: 10px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.round-comparison-number-wrap.has-outcome:not(.has-comparison-status)
+  .round-comparison-outcome-chip {
+  right: auto;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.round-comparison-outcome-chip.win {
+  border: 1px solid #159252 !important;
+  background: rgba(21, 146, 82, 0.18) !important;
+  color: #4ade80 !important;
+}
+
+.round-comparison-outcome-chip.loss {
+  border: 1px solid #ec2024 !important;
+  background: rgba(236, 32, 36, 0.18) !important;
+  color: #ff6b73 !important;
+}
+
+.round-comparison-outcome-chip.no {
+  border: 1px solid #9ca3af !important;
+  background: rgba(156, 163, 175, 0.18) !important;
+  color: #d1d5db !important;
+}
+
+.round-comparison-number-chip {
+  width: 50px !important;
+  height: 50px !important;
+  border-radius: 50px !important;
+  border: 1px solid var(--result-color) !important;
+  background: color-mix(in srgb, var(--result-color) 32%, #17201f) !important;
+  color: #ffffff !important;
+  font-weight: 800 !important;
+}
+
+.round-comparison-chip.same {
+  border: 2px solid #159252 !important;
+  background: rgb(174 255 214) !important;
+  color: #00a73d !important;
+  font-weight: 600 !important;
+}
+
+.round-comparison-chip.not-same {
+  border: 2px solid #ec2024 !important;
+  background: rgb(255 140 142) !important;
+  color: #cc0610 !important;
+  font-weight: 600 !important;
+}
+
+.round-comparison-chip.not-comparable {
+  border: 1px solid #9ca3af !important;
+  background: rgba(156, 163, 175, 0.18) !important;
+  color: #d1d5db !important;
+}
+
 .five-number-table-scroll {
   max-width: 100%;
   overflow-x: auto;

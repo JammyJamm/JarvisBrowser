@@ -7,8 +7,10 @@ import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import Stack from "@mui/material/Stack";
+import Switch from "@mui/material/Switch";
 import Typography from "@mui/material/Typography";
 import "./App.css";
 
@@ -24,6 +26,11 @@ const LATEST_RESULT_HEADINGS = [
   "Recent -1",
   "Latest",
 ];
+const ROUND_HISTORY_COLORS = {
+  red: "#ec2024",
+  blue: "#2e83ff",
+  green: "#159252",
+};
 
 function getRoundValues(round) {
   if (Array.isArray(round)) {
@@ -77,6 +84,123 @@ function getCoordinateIndex(value, fallback) {
   if (value === null || value === undefined || value === "") return fallback;
   const number = Number(value);
   return Number.isInteger(number) && number >= 0 ? number : fallback;
+}
+
+function getRoundCoordinate(result) {
+  const x = Number(result?.x);
+  const y = Number(result?.y);
+  if (
+    result?.x === null ||
+    result?.x === undefined ||
+    String(result.x).trim() === "" ||
+    result?.y === null ||
+    result?.y === undefined ||
+    String(result.y).trim() === "" ||
+    !Number.isInteger(x) ||
+    x < 0 ||
+    !Number.isInteger(y) ||
+    y < 0
+  ) {
+    return null;
+  }
+  return { x, y };
+}
+
+function getComparisonColorSide(color, greenAsRed) {
+  if (typeof color !== "string") return null;
+  const normalizedColor = color.trim().toLowerCase();
+  if (normalizedColor === ROUND_HISTORY_COLORS.red) return "red";
+  if (normalizedColor === ROUND_HISTORY_COLORS.green) {
+    return greenAsRed ? "red" : "blue";
+  }
+  if (normalizedColor === ROUND_HISTORY_COLORS.blue) return "blue";
+  return null;
+}
+
+function getRoundHistoryComparisons(results, greenAsRed) {
+  const coordinates = new Map();
+  results.forEach((result) => {
+    const coordinate = getRoundCoordinate(result);
+    if (coordinate) {
+      coordinates.set(`${coordinate.x},${coordinate.y}`, result);
+    }
+  });
+
+  const comparisons = [];
+  results.forEach((currentResult, index) => {
+    const coordinate = getRoundCoordinate(currentResult);
+    if (!coordinate || coordinate.x === 0) return;
+    const { x, y } = coordinate;
+
+    const previousResult = coordinates.get(`${x - 1},${y}`) || null;
+    const currentSide = getComparisonColorSide(
+      currentResult.color,
+      greenAsRed,
+    );
+    const previousSide = getComparisonColorSide(
+      previousResult?.color,
+      greenAsRed,
+    );
+
+    comparisons.push({
+      index,
+      x,
+      y,
+      currentResult,
+      previousResult,
+      status: !currentSide || !previousSide
+        ? "NOT COMPARABLE"
+        : currentSide === previousSide
+          ? "SAME"
+          : "NOT SAME",
+    });
+  });
+  return comparisons;
+}
+
+function getColumnOutcome(comparisons, x) {
+  const columnComparisons = comparisons.filter(
+    (comparison) => comparison.x === x && comparison.y >= 0 && comparison.y <= 4,
+  );
+  const sameCount = columnComparisons.filter(
+    (comparison) => comparison.status === "SAME",
+  ).length;
+  const notCount = columnComparisons.filter(
+    (comparison) => comparison.status === "NOT SAME",
+  ).length;
+  if (sameCount < 2 || notCount < 2 || sameCount === notCount) return "NO";
+
+  const rowFiveComparison = comparisons.find(
+    (comparison) => comparison.x === x && comparison.y === 5,
+  );
+  const rowFiveResult = rowFiveComparison?.currentResult;
+  if (
+    String(rowFiveResult?.result || "").toLowerCase().includes("tie") ||
+    (typeof rowFiveResult?.color === "string" &&
+      rowFiveResult.color.trim().toLowerCase() === ROUND_HISTORY_COLORS.green)
+  ) {
+    return "NO";
+  }
+
+  const rowFiveStatus = rowFiveComparison?.status;
+  if (rowFiveStatus !== "SAME" && rowFiveStatus !== "NOT SAME") return "NO";
+
+  const majorityStatus = sameCount > notCount ? "SAME" : "NOT SAME";
+  return majorityStatus === rowFiveStatus ? "WIN" : "LOSS";
+}
+
+function RoundHistoryNumberChip({ result }) {
+  return (
+    <Chip
+      className="round-comparison-number-chip result-colored"
+      label={formatValue(result?.value)}
+      size="small"
+      style={{
+        "--result-color": getBaccaratColor(result?.result, result?.color),
+      }}
+      title={result?.result || ""}
+    />
+  );
 }
 
 function findPreviousOccurrenceResult(results, sourceIndex) {
@@ -344,8 +468,159 @@ function FiveNumberTieTable({ tieWindows, coordinateResults, previousOccurrences
   );
 }
 
+function RoundHistoryComparisonTable({
+  comparisons,
+  coordinateResults,
+  greenAsRed,
+  onGreenAsRedChange,
+}) {
+  const coordinates = new Map();
+  coordinateResults.forEach((result) => {
+    const coordinate = getRoundCoordinate(result);
+    if (coordinate) {
+      coordinates.set(`${coordinate.x},${coordinate.y}`, result);
+    }
+  });
+  comparisons.forEach((comparison) => {
+    coordinates.set(
+      `${comparison.x},${comparison.y}`,
+      comparison.currentResult,
+    );
+  });
+  const maxX = Math.max(
+    0,
+    ...Array.from(coordinates.values()).map(
+      (result) => getRoundCoordinate(result)?.x ?? 0,
+    ),
+  );
+  const comparisonsByCoordinate = new Map(
+    comparisons.map((comparison) => [
+      `${comparison.x},${comparison.y}`,
+      comparison,
+    ]),
+  );
+
+  return (
+    <Box className="result-board baccarat-board round-comparison-board">
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        alignItems={{ xs: "flex-start", sm: "center" }}
+        justifyContent="space-between"
+        spacing={1}
+        sx={{ mb: 2 }}
+      >
+        <Typography variant="h6" sx={{ fontWeight: 800 }}>
+          Round-history comparison
+        </Typography>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={greenAsRed}
+              onChange={(event) => onGreenAsRedChange(event.target.checked)}
+              size="small"
+            />
+          }
+          label={`Green/Tie as ${greenAsRed ? "RED" : "BLUE"}`}
+          sx={{
+            m: 0,
+            color: "#b8c9c1",
+            "& .MuiFormControlLabel-label": { fontSize: "0.875rem" },
+          }}
+        />
+      </Stack>
+      {coordinateResults.length > 0 ? (
+        <Box className="five-number-table-scroll">
+          <table className="five-number-table round-comparison-table">
+            <thead>
+              <tr>
+                <th scope="col">Y / X</th>
+                {Array.from({ length: maxX + 1 }, (_, x) => (
+                  <th scope="col" key={`column-${x}`}>
+                    X = {x}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: 6 }, (_, y) => (
+                <tr key={`row-${y}`}>
+                  <th scope="row">{y}</th>
+                  {Array.from({ length: maxX + 1 }, (_, x) => {
+                    const coordinateKey = `${x},${y}`;
+                    const result = coordinates.get(coordinateKey);
+                    const comparison =
+                      comparisonsByCoordinate.get(coordinateKey);
+                    const statusClass = comparison?.status
+                      .toLowerCase()
+                      .replace(" ", "-");
+                    const outcome = y === 5 ? getColumnOutcome(comparisons, x) : null;
+
+                    return (
+                      <td
+                        key={coordinateKey}
+                        data-x={x}
+                        data-y={y}
+                        title={`(${x},${y})`}
+                      >
+                        {result || y === 5 ? (
+                          <Stack
+                            className="round-comparison-grid-cell"
+                            alignItems="center"
+                            spacing={1}
+                          >
+                            <Box
+                              className={`round-comparison-number-wrap${y === 5 ? " has-outcome" : ""}${comparison ? " has-comparison-status" : ""}`}
+                            >
+                              {result ? (
+                                <RoundHistoryNumberChip result={result} />
+                              ) : (
+                                "-"
+                              )}
+                              {comparison && (
+                                <Chip
+                                  className={`round-comparison-chip ${statusClass}`}
+                                  label={
+                                    comparison.status === "NOT COMPARABLE"
+                                      ? "N/A"
+                                      : comparison.status === "NOT SAME"
+                                        ? "NOT"
+                                        : comparison.status
+                                  }
+                                  size="small"
+                                />
+                              )}
+                              {outcome && (
+                                <Chip
+                                  className={`round-comparison-outcome-chip ${outcome.toLowerCase()}`}
+                                  label={outcome}
+                                  size="small"
+                                />
+                              )}
+                            </Box>
+                          </Stack>
+                        ) : (
+                          "-"
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Box>
+      ) : (
+        <Typography color="text.secondary">
+          No coordinates are available for comparison.
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
 export default function App() {
   const [historyData, setHistoryData] = useState({});
+  const [greenAsRed, setGreenAsRed] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -407,6 +682,10 @@ export default function App() {
         findPreviousOccurrenceResult(coordinateResults, index),
       ),
     [coordinateResults],
+  );
+  const roundHistoryComparisons = useMemo(
+    () => getRoundHistoryComparisons(coordinateResults, greenAsRed),
+    [coordinateResults, greenAsRed],
   );
   const previousOccurrenceIndexes = useMemo(
     () =>
@@ -890,6 +1169,12 @@ export default function App() {
                   </Box>
                 </Box>
                 </Box>
+                <RoundHistoryComparisonTable
+                  comparisons={roundHistoryComparisons}
+                  coordinateResults={coordinateResults}
+                  greenAsRed={greenAsRed}
+                  onGreenAsRedChange={setGreenAsRed}
+                />
               </>
             ) : results.length === 0 ? (
               <>

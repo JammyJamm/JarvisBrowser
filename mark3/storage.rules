@@ -1,0 +1,53 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function supportedFileType(fileType) {
+      return fileType.matches(
+        'application/pdf|image/(jpeg|png|gif|webp|svg\\+xml)|application/(msword|vnd\\.openxmlformats-officedocument\\.(wordprocessingml\\.document|spreadsheetml\\.sheet|presentationml\\.presentation)|vnd\\.ms-(excel|powerpoint)|vnd\\.oasis\\.opendocument\\.(text|spreadsheet|presentation)|zip|acad|dxf)|text/(plain|csv)|application/rtf'
+      );
+    }
+
+    function isProjectMember(projectId) {
+      let project = firestore.get(
+        /databases/(default)/documents/projects/$(projectId)
+      ).data;
+      return signedIn() &&
+        (project.ownerId == request.auth.uid ||
+          request.auth.uid in project.memberUids);
+    }
+
+    match /projects/{projectId}/{folder}/{fileId} {
+      allow read: if isProjectMember(projectId);
+      allow create: if isProjectMember(projectId) &&
+        folder in ['Drawings', 'PDFs', 'Images', 'Reports', 'Other Files'] &&
+        request.resource.size > 0 &&
+        request.resource.size <= 26214400 &&
+        request.resource.metadata.projectId == projectId &&
+        request.resource.metadata.fileId == fileId &&
+        request.resource.metadata.uploadedBy == request.auth.uid &&
+        supportedFileType(request.resource.contentType);
+      allow delete: if isProjectMember(projectId) &&
+        resource.metadata.projectId == projectId;
+    }
+
+    match /users/{userId}/my-documents/{folderId}/{fileId} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn() &&
+        request.auth.uid == userId &&
+        request.resource.size > 0 &&
+        request.resource.size <= 26214400 &&
+        request.resource.metadata.ownerId == userId &&
+        request.resource.metadata.folderId == folderId &&
+        request.resource.metadata.fileId == fileId &&
+        supportedFileType(request.resource.contentType);
+    }
+
+    match /my-documents/{folderId}/{fileId} {
+      allow read, write: if false;
+    }
+  }
+}

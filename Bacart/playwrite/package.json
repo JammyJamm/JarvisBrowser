@@ -10,7 +10,8 @@
     "express": "^5.2.1",
     "firebase": "^12.18.0",
     "firebase-admin": "^13.6.0",
-    "playwright": "^1.57.0"
+    "playwright": "^1.57.0",
+    "tesseract.js": "^7.0.0"
   },
   "description": "",
   "main": "index.js",

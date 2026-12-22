@@ -18,6 +18,8 @@ const testFiles = [
   "test-preload-bridge.js",
   "test-shared-packages.js",
   "test-shared-ui-smoke.js",
+  "test-project-documents.js",
+  "test-my-doc-supabase.js",
   "test-ai-engine.js",
   "test-playwright-mcp-agent.js",
   "test-browser-agent.js",

@@ -29,6 +29,7 @@ const distDir = path.resolve(__dirname, "../packages/shared-ui/dist");
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".json": "application/json",
@@ -54,6 +55,49 @@ function startStaticServer(rootDir) {
       resolve({ server, url: `http://127.0.0.1:${addr.port}` });
     });
   });
+}
+
+async function verifyPdfThumbnail(page) {
+  const assetsDir = path.join(distDir, "assets");
+  const files = fs.readdirSync(assetsDir);
+  const pdfModule = files.find((name) => /^pdf-[\w-]+\.js$/.test(name));
+  const pdfWorker = files.find((name) => /^pdf\.worker\.min-[\w-]+\.mjs$/.test(name));
+  assert(pdfModule && pdfWorker, "The PDF.js preview module and worker should be in the built UI");
+  const rendered = await page.evaluate(async ({ pdfModule, pdfWorker }) => {
+    const pdfjs = await import(`/assets/${pdfModule}`);
+    pdfjs.GlobalWorkerOptions.workerSrc = `/assets/${pdfWorker}`;
+    const stream = "BT /F1 18 Tf 20 100 Td (My Doc thumbnail) Tj ET";
+    const streamLength = new TextEncoder().encode(stream).length;
+    const objects = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+      `<< /Length ${streamLength} >>\nstream\n${stream}\nendstream`,
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ];
+    let source = "%PDF-1.4\n";
+    const offsets = [0];
+    for (let index = 0; index < objects.length; index += 1) {
+      offsets.push(new TextEncoder().encode(source).length);
+      source += `${index + 1} 0 obj\n${objects[index]}\nendobj\n`;
+    }
+    const xrefOffset = new TextEncoder().encode(source).length;
+    source += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (const offset of offsets.slice(1)) {
+      source += `${String(offset).padStart(10, "0")} 00000 n \n`;
+    }
+    source += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+    const pdf = await pdfjs.getDocument({ data: new TextEncoder().encode(source) }).promise;
+    const firstPage = await pdf.getPage(1);
+    const viewport = firstPage.getViewport({ scale: 0.5 });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    await firstPage.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+    await pdf.destroy();
+    return canvas.width === 100 && canvas.height === 100;
+  }, { pdfModule, pdfWorker });
+  assert.strictEqual(rendered, true, "PDF first-page thumbnail should render in Chromium");
 }
 
 async function runSmokeTest() {
@@ -94,6 +138,46 @@ async function runSmokeTest() {
         delete: async (id) => {
           const index = records.findIndex((item) => item.id === id);
           records.splice(index, 1);
+        },
+      };
+      const myDocFolders = [{ id: "root", folderName: "My Doc" }];
+      const myDocFiles = [];
+      const myDocBytes = new Map();
+      window.myDocumentsAPI = {
+        listFolders: async () => myDocFolders.map((folder) => ({ ...folder })),
+        listFiles: async () => myDocFiles.map((file) => ({ ...file })),
+        createFolder: async (folderName) => {
+          const folder = { id: `folder-${myDocFolders.length}`, folderName };
+          myDocFolders.push(folder);
+          return folder;
+        },
+        uploadFile: async (file) => {
+          const record = {
+            fileId: `file-${myDocFiles.length}`,
+            fileName: file.fileName,
+            fileType: file.fileType,
+            fileSize: file.bytes.byteLength,
+            folderId: file.folderId,
+            folderName: myDocFolders.find((folder) => folder.id === file.folderId).folderName,
+            uploadedAt: new Date().toISOString(),
+          };
+          myDocFiles.push(record);
+          myDocBytes.set(record.fileId, Array.from(file.bytes));
+          return record;
+        },
+        getFile: async (fileId) => {
+          const record = myDocFiles.find((file) => file.fileId === fileId);
+          return {
+            bytes: new Uint8Array(myDocBytes.get(fileId) || []),
+            fileType: record?.fileType || "application/octet-stream",
+          };
+        },
+        onUploadProgress: () => () => {},
+        downloadFile: async () => ({ cancelled: true }),
+        deleteFile: async (fileId) => {
+          const index = myDocFiles.findIndex((file) => file.fileId === fileId);
+          myDocFiles.splice(index, 1);
+          myDocBytes.delete(fileId);
         },
       };
       window.__taskRequests = [];
@@ -1004,6 +1088,75 @@ async function runSmokeTest() {
     await page.waitForSelector("#browserFindBar:not([hidden])");
     await page.click("#browserFindCloseBtn");
     await page.waitForSelector("#browserFindBar[hidden]", { state: "attached" });
+
+    await page.click('.nav-link[data-page="projects"]');
+    await page.waitForSelector("#projectAuthForm:not([hidden])");
+    assert.strictEqual(await page.isVisible("#projectBrowserPage"), true);
+    assert.strictEqual(await page.isVisible("#projectAuthEmail"), true);
+
+    await page.waitForFunction(
+      () => document.querySelector("#myDocCard")?.dataset.initialized === "true",
+    );
+    await page.waitForFunction(
+      () => document.getElementById("myDocUploadButton")?.disabled === false,
+    );
+    assert.strictEqual(await page.isVisible("#myDocCard"), true);
+    assert.strictEqual(
+      await page.locator("#myDocCard").evaluate((card) =>
+        Boolean(card.closest("#projectBrowserPage")),
+      ),
+      true,
+    );
+    assert.strictEqual(await page.getAttribute('[data-my-doc-folder="root"]', "data-my-doc-folder"), "root");
+    await page.fill("#myDocFolderName", "Plans");
+    await page.click('#myDocCreateFolderForm button[type="submit"]');
+    await page.waitForSelector('[data-my-doc-folder="folder-1"]');
+    await page.click('[data-my-doc-folder="folder-1"]');
+    await page.setInputFiles("#myDocFileInput", {
+      name: "field-notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("A local project note."),
+    });
+    await page.waitForSelector(".my-doc-file-name");
+    assert.strictEqual(await page.textContent(".my-doc-file-name"), "field-notes.txt");
+    await verifyPdfThumbnail(page);
+
+    const sampleImage = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#2878c8"/></svg>',
+    );
+    await page.setInputFiles("#myDocFileInput", {
+      name: "plans-preview.svg",
+      mimeType: "image/svg+xml",
+      buffer: sampleImage,
+    });
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll("#myDocFiles .my-doc-file-name")].some(
+        (name) => name.textContent === "plans-preview.svg",
+      ),
+    );
+    await page.click('[data-my-doc-folder="root"]');
+    await page.setInputFiles("#myDocFileInput", {
+      name: "personal-preview.svg",
+      mimeType: "image/svg+xml",
+      buffer: sampleImage,
+    });
+    await page.waitForFunction(
+      () => document.getElementById("myDocImageCount").textContent === "2",
+    );
+    await page.click('[data-my-doc-view="images"]');
+    await page.waitForFunction(
+      () => document.querySelectorAll("#myDocImages .my-doc-image-card").length === 2,
+    );
+    assert.deepStrictEqual(
+      await page.locator("#myDocImages .my-doc-image-card").evaluateAll((cards) =>
+        [...new Set(cards.map((card) => card.dataset.folderId))].sort(),
+      ),
+      ["folder-1", "root"],
+    );
+    await page.locator('#myDocImages [data-my-doc-action="preview"]').first().click();
+    await page.waitForSelector("#myDocPreviewDialog[open]");
+    assert.match(await page.textContent("#myDocPreviewTitle"), /preview\.svg$/);
+    await page.click("#myDocPreviewClose");
 
     assert.strictEqual(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join("; ")}`);
     console.log("  PASSED Shared UI Bundle Smoke Test (0 page errors)");

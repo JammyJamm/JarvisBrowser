@@ -32,6 +32,7 @@ function copyIconsPlugin() {
 export default defineConfig({
   root: rendererRoot,
   base: "./",
+  envDir: path.resolve(__dirname, "../.."),
   resolve: {
     alias: {
       "@jarvis/browser-core": path.resolve(__dirname, "../browser-core/src/index.js"),

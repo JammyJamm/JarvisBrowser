@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import { chromium } from "playwright";
+import { createWorker } from "tesseract.js";
 import {
   getTodayDateId,
   saveCoordinateHistory,
@@ -79,6 +80,11 @@ let browser;
 let page;
 let scrapeInProgress = false;
 let scrapeTimer;
+let inactivityPopupTimer;
+let inactivityPopupCheckInProgress = false;
+let inactivityPopupWasActive = false;
+let inactivityPopupOcrWorker;
+let lastInactivityPopupOcrAt = 0;
 const TARGET_IFRAME_URL =
   "https://5ixuqg75.nijsdyfigq.link/frontend/evo/r3/#category=blackjack";
 const TARGET_FRAME_KEYWORDS = [
@@ -260,6 +266,291 @@ async function clickRoundHistoryPlayButton() {
   return false;
 }
 
+async function recognizePageScreenshot(frame) {
+  try {
+    if (!inactivityPopupOcrWorker) {
+      inactivityPopupOcrWorker = await createWorker("eng");
+    }
+
+    const screenshot = frame
+      ? await frame.locator("body").screenshot({
+          scale: "css",
+          timeout: 15000,
+        })
+      : await page.screenshot({ scale: "css", timeout: 15000 });
+    const { data } = await inactivityPopupOcrWorker.recognize(
+      screenshot,
+      {},
+      { blocks: true },
+    );
+    const words = (data.blocks || []).flatMap((block) =>
+      (block.paragraphs || []).flatMap((paragraph) =>
+        (paragraph.lines || []).flatMap((line) => line.words || []),
+      ),
+    );
+    return { ...data, words };
+  } catch (error) {
+    console.warn("⚠️ Page screenshot OCR failed:", error.message);
+    return null;
+  }
+}
+
+async function detectInactivityPopupWithOcr() {
+  if (Date.now() - lastInactivityPopupOcrAt < 3000) return false;
+  lastInactivityPopupOcrAt = Date.now();
+  const ocrResult = await recognizePageScreenshot();
+  return /\bSESSION\s+EXPIRED\b/i.test(
+    (ocrResult?.text || "").replace(/\s+/g, " "),
+  );
+}
+
+async function clickBaccaratSicBoCategoryWithOcr(frame) {
+  const ocrResult = await recognizePageScreenshot(frame);
+  const normalizedText = (ocrResult?.text || "")
+    .toLowerCase()
+    .replace(/[^a-z]+/g, " ")
+    .trim();
+  if (!/\bbaccarat\s+sic\s+bo\b/.test(normalizedText)) return false;
+
+  const words = ocrResult.words || [];
+  const wordText = (word) => word.text.toLowerCase().replace(/[^a-z]+/g, "");
+  const baccaratIndex = words.findIndex(
+    (word) => wordText(word) === "baccarat",
+  );
+  const sicIndex = words.findIndex(
+    (word, index) => index > baccaratIndex && wordText(word) === "sic",
+  );
+  const boIndex = words.findIndex(
+    (word, index) => index > sicIndex && wordText(word) === "bo",
+  );
+  if (baccaratIndex < 0 || sicIndex < 0 || boIndex < 0) return false;
+
+  const labelWords = [
+    words[baccaratIndex],
+    words[sicIndex],
+    words[boIndex],
+  ];
+  const x = Math.round(
+    (Math.min(...labelWords.map((word) => word.bbox.x0)) +
+      Math.max(...labelWords.map((word) => word.bbox.x1))) /
+      2,
+  );
+  const y = Math.round(
+    (Math.min(...labelWords.map((word) => word.bbox.y0)) +
+      Math.max(...labelWords.map((word) => word.bbox.y1))) /
+      2,
+  );
+
+  try {
+    await frame
+      .locator("body")
+      .click({ position: { x, y }, force: true, timeout: 3000 });
+    console.log(`🖱️ OCR clicked "Baccarat & Sic Bo" in frame ${frame.url()}`);
+    return true;
+  } catch (error) {
+    console.warn(
+      `⚠️ OCR category click failed in frame ${frame.url()}: ${error.message}`,
+    );
+    return false;
+  }
+}
+
+async function clickBaccaratSicBoCategoryInFrame(frame) {
+  let category;
+  try {
+    category = frame.locator("#category-navigator-baccarat_sicbo").first();
+    if ((await category.count()) === 0 || !(await category.isVisible())) {
+      category = frame.getByText("Baccarat & Sic Bo", { exact: true }).first();
+    }
+    if ((await category.count()) === 0 || !(await category.isVisible())) {
+      return false;
+    }
+  } catch (error) {
+    if (!frame.isDetached()) {
+      console.warn(
+        `⚠️ Unable to locate Baccarat & Sic Bo in frame ${new URL(frame.url()).host}: ${error.message}`,
+      );
+    }
+    return false;
+  }
+
+  const activeState = category.locator("[data-active]").first();
+  const targets = [
+    category.locator(":scope > div").first(),
+    category.getByText("Baccarat & Sic Bo", { exact: true }).first(),
+    category.locator("svg").first(),
+    category,
+  ];
+
+  for (const target of targets) {
+    try {
+      if ((await target.count()) === 0 || !(await target.isVisible())) continue;
+      await target.scrollIntoViewIfNeeded({ timeout: 1500 });
+      try {
+        await target.click({ timeout: 2000 });
+      } catch {
+        try {
+          await target.click({ timeout: 1500, force: true });
+        } catch {
+          await target.evaluate((element) => element.click());
+        }
+      }
+
+      if ((await activeState.count()) === 0) {
+        console.log(
+          `🖱️ Clicked "Baccarat & Sic Bo" in frame ${new URL(frame.url()).host}`,
+        );
+        return true;
+      }
+
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        if ((await activeState.getAttribute("data-active")) === "true") {
+          console.log(
+            `🖱️ "Baccarat & Sic Bo" is active in frame ${new URL(frame.url()).host}`,
+          );
+          return true;
+        }
+        await frame.waitForTimeout(250);
+      }
+    } catch (error) {
+      if (!frame.isDetached()) {
+        console.warn(
+          `⚠️ Category click attempt failed in frame ${new URL(frame.url()).host}: ${error.message}`,
+        );
+      }
+    }
+  }
+
+  console.warn(
+    `⚠️ Category click did not activate in frame ${new URL(frame.url()).host}`,
+  );
+  return false;
+}
+
+async function clickBaccaratSicBoCategory() {
+  const deadline = Date.now() + 15000;
+  const lastOcrAtByFrame = new Map();
+  const frameSummary = [];
+  const pages = new Set([page]);
+  if (browser) {
+    for (const context of browser.contexts()) {
+      for (const openPage of context.pages()) pages.add(openPage);
+    }
+  }
+
+  while (Date.now() < deadline) {
+    for (const candidatePage of pages) {
+      if (!candidatePage || candidatePage.isClosed()) continue;
+
+      for (const frame of candidatePage.frames()) {
+        if (await clickBaccaratSicBoCategoryInFrame(frame)) return true;
+      }
+    }
+
+    for (const candidatePage of pages) {
+      if (!candidatePage || candidatePage.isClosed()) continue;
+
+      for (const frame of candidatePage.frames()) {
+        const lastOcrAt = lastOcrAtByFrame.get(frame) || 0;
+        if (Date.now() - lastOcrAt >= 2000) {
+          lastOcrAtByFrame.set(frame, Date.now());
+          if (await clickBaccaratSicBoCategoryWithOcr(frame)) return true;
+        }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+
+  for (const candidatePage of pages) {
+    if (!candidatePage || candidatePage.isClosed()) continue;
+    for (const frame of candidatePage.frames()) {
+      try {
+        const category = frame
+          .locator("#category-navigator-baccarat_sicbo")
+          .first();
+        const count = await category.count();
+        const activeMarker = category.locator("[data-active]").first();
+        const activeMarkerCount =
+          count > 0 ? await activeMarker.count() : 0;
+        frameSummary.push({
+          frame: new URL(frame.url()).host || "main frame",
+          categoryFound: count > 0,
+          categoryVisible: count > 0 ? await category.isVisible() : false,
+          active:
+            activeMarkerCount > 0
+              ? await activeMarker.getAttribute("data-active")
+              : null,
+        });
+      } catch {
+        frameSummary.push({
+          frame: new URL(frame.url()).host || "main frame",
+          error: "frame changed during inspection",
+        });
+      }
+    }
+  }
+
+  console.warn(
+    '⚠️ "Baccarat & Sic Bo" category was not clickable. Frame diagnostics:',
+    JSON.stringify(frameSummary),
+  );
+  return false;
+}
+
+async function checkInactivityPopup() {
+  if (!page || page.isClosed() || inactivityPopupCheckInProgress) return false;
+
+  inactivityPopupCheckInProgress = true;
+  try {
+    let popupActive = false;
+    for (const frame of page.frames()) {
+      try {
+        const popup = frame.locator(
+          '[data-role="popup"][data-popup-id="inactivity"]',
+        );
+        if ((await popup.count()) > 0 && (await popup.first().isVisible())) {
+          popupActive = true;
+          break;
+        }
+      } catch {
+        // Frames may detach while the page is navigating.
+      }
+    }
+    if (!popupActive) {
+      popupActive = await detectInactivityPopupWithOcr();
+      if (popupActive) {
+        console.warn("🔎 OCR detected the SESSION EXPIRED popup");
+      }
+    }
+
+    if (!popupActive) {
+      inactivityPopupWasActive = false;
+      return false;
+    }
+    if (inactivityPopupWasActive) return true;
+
+    inactivityPopupWasActive = true;
+    console.warn("⚠️ Inactivity popup detected; refreshing page");
+    await page.reload({ timeout: 60000, waitUntil: "domcontentloaded" });
+    console.log("🔁 Page refreshed after inactivity popup");
+    await clickBaccaratSicBoCategory();
+    return true;
+  } catch (error) {
+    inactivityPopupWasActive = false;
+    console.error("❌ Failed to refresh after inactivity popup:", error);
+    return false;
+  } finally {
+    inactivityPopupCheckInProgress = false;
+  }
+}
+
+function startInactivityPopupMonitor() {
+  if (inactivityPopupTimer) return;
+  inactivityPopupTimer = setInterval(() => {
+    void checkInactivityPopup();
+  }, 1000);
+}
+
 async function requestRoundHistory() {
   if (scrapeInProgress) {
     console.warn("⚠️ Previous /round-history request is still running");
@@ -312,6 +603,7 @@ function startAutomaticScraping() {
         console.log("🔁 Page refreshed; SVG round tracking reset");
       }
     });
+    startInactivityPopupMonitor();
 
     const loginUrl = "https://1-x-bet-india.com/en/user/login";
     let lastError;

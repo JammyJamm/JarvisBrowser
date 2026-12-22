@@ -119,6 +119,20 @@ contextBridge.exposeInMainWorld("financeKadanAPI", {
   delete: (id) => ipcRenderer.invoke("finance-kadan:delete", id),
 });
 
+contextBridge.exposeInMainWorld("myDocumentsAPI", {
+  listFolders: () => ipcRenderer.invoke("my-documents:list-folders"),
+  listFiles: () => ipcRenderer.invoke("my-documents:list-files"),
+  createFolder: (folderName) =>
+    ipcRenderer.invoke("my-documents:create-folder", folderName),
+  uploadFile: (file) => ipcRenderer.invoke("my-documents:upload-file", file),
+  getFile: (fileId) => ipcRenderer.invoke("my-documents:get-file", fileId),
+  onUploadProgress: createEventSubscriber("my-documents:upload-progress"),
+  downloadFile: (fileId) =>
+    ipcRenderer.invoke("my-documents:download-file", fileId),
+  deleteFile: (fileId) =>
+    ipcRenderer.invoke("my-documents:delete-file", fileId),
+});
+
 contextBridge.exposeInMainWorld("captureAPI", {
   captureFullPage: (options) =>
     ipcRenderer.invoke("capture:full-page", options),

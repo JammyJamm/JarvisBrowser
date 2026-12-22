@@ -27,10 +27,17 @@ const {
   session,
 } = require("electron");
 const path = require("path");
+const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
+const http = require("node:http");
 const https = require("node:https");
 const { isIP } = require("node:net");
+const { pathToFileURL } = require("node:url");
+const envPath = app.isPackaged
+  ? path.join(app.getPath("userData"), ".env")
+  : path.resolve(__dirname, "..", ".env");
+require("dotenv").config({ path: envPath });
 const TabManager = require("./tab-manager.js");
 const { detectCurrentNetwork } = require("./network-monitor.js");
 const {
@@ -48,6 +55,8 @@ let pageIntelService;
 let playwrightMcpController;
 let officeTimerServicePromise = null;
 let financeKadanServicePromise = null;
+let backendModulePromise = null;
+let backendServer = null;
 let pageAgentModulePromise = null;
 let browserAgentModulePromise = null;
 let aiEngineModulePromise = null;
@@ -76,6 +85,37 @@ function makeAbortError() {
   const error = new Error("Browser task cancelled.");
   error.name = "AbortError";
   return error;
+}
+
+function startLocalBackend() {
+  if (!backendModulePromise) {
+    process.env.JARVIS_USER_DATA_PATH = app.getPath("userData");
+    if (!process.env.JARVIS_API_TOKEN?.trim()) {
+      process.env.JARVIS_API_TOKEN = crypto.randomBytes(32).toString("hex");
+    }
+    const serverPath = path.resolve(__dirname, "..", "backend", "server.js");
+    backendModulePromise = import(pathToFileURL(serverPath).href).then(
+      async (backend) => {
+        backendServer = backend.server;
+        if (!backendServer.listening) {
+          await new Promise((resolve, reject) => {
+            const onListening = () => {
+              backendServer.removeListener("error", onError);
+              resolve();
+            };
+            const onError = (error) => {
+              backendServer.removeListener("listening", onListening);
+              reject(error);
+            };
+            backendServer.once("listening", onListening);
+            backendServer.once("error", onError);
+          });
+        }
+        return backend;
+      },
+    );
+  }
+  return backendModulePromise;
 }
 
 function requestPaymentApproval(sender, taskId, details, signal) {
@@ -430,7 +470,11 @@ async function resolveGoogleMapsShortLinkWithPublicDns(shortLink) {
       }
       continue;
     }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    if (
+      !Number.isInteger(response.statusCode) ||
+      response.statusCode < 200 ||
+      response.statusCode >= 300
+    ) {
       throw new Error(`Google Maps link returned ${response.statusCode}.`);
     }
     return currentUrl.href;
@@ -1549,10 +1593,220 @@ function assertDashboardIpcCaller(event) {
     event.senderFrame !== event.sender.mainFrame
   ) {
     throw new Error(
-      "Capture and OCR APIs are only permitted from the browser shell.",
+      "Dashboard APIs are only permitted from the browser shell.",
     );
   }
 }
+
+function myDocumentsApiUrl(route) {
+  const port = Number(process.env.PORT || 9000);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("The local backend PORT setting is invalid.");
+  }
+  return `http://127.0.0.1:${port}/api/my-documents${route}`;
+}
+
+async function requestMyDocumentsApi(route, options = {}) {
+  const token = process.env.JARVIS_API_TOKEN || "";
+  if (!token) {
+    throw new Error(
+      "Local backend authentication was not initialized. Restart Jarvis.",
+    );
+  }
+  const response = await fetch(myDocumentsApiUrl(route), {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(options.headers || {}),
+    },
+  });
+  if (!response.ok) {
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    throw new Error(
+      payload?.error || `My Doc backend returned HTTP ${response.status}.`,
+    );
+  }
+  return response;
+}
+
+function uploadMyDocumentRequest(event, file, bytes) {
+  const token = process.env.JARVIS_API_TOKEN || "";
+  if (!token) {
+    return Promise.reject(
+      new Error("Local backend authentication was not initialized. Restart Jarvis."),
+    );
+  }
+  const requestUrl = new URL(myDocumentsApiUrl("/files"));
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      requestUrl,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Length": bytes.length,
+          "Content-Type": file.fileType,
+          "X-File-Name": encodeURIComponent(file.fileName),
+          "X-Folder-Id": file.folderId || "root",
+        },
+      },
+      (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("error", reject);
+        response.on("end", () => {
+          let payload;
+          try {
+            payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          } catch {
+            reject(new Error("The My Doc backend returned an invalid response."));
+            return;
+          }
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            reject(
+              new Error(
+                payload?.error ||
+                  `My Doc backend returned HTTP ${response.statusCode}.`,
+              ),
+            );
+            return;
+          }
+          resolve(payload.file);
+        });
+      },
+    );
+    request.on("error", reject);
+    let offset = 0;
+    const writeNextChunk = () => {
+      while (offset < bytes.length) {
+        const end = Math.min(offset + 64 * 1024, bytes.length);
+        const canContinue = request.write(bytes.subarray(offset, end));
+        offset = end;
+        if (!event.sender.isDestroyed()) {
+          event.sender.send("my-documents:upload-progress", {
+            uploadId: file.uploadId,
+            percent: Math.min(99, Math.round((offset / bytes.length) * 100)),
+          });
+        }
+        if (!canContinue) {
+          request.once("drain", writeNextChunk);
+          return;
+        }
+      }
+      request.end();
+    };
+    writeNextChunk();
+  });
+}
+
+function assertMyDocId(fileId) {
+  if (typeof fileId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(fileId)) {
+    throw new TypeError("Invalid document ID.");
+  }
+}
+
+ipcMain.handle("my-documents:list-folders", async (event) => {
+  assertDashboardIpcCaller(event);
+  const response = await requestMyDocumentsApi("/folders");
+  return (await response.json()).folders;
+});
+
+ipcMain.handle("my-documents:list-files", async (event) => {
+  assertDashboardIpcCaller(event);
+  const response = await requestMyDocumentsApi("/files");
+  return (await response.json()).files;
+});
+
+ipcMain.handle("my-documents:create-folder", async (event, folderName) => {
+  assertDashboardIpcCaller(event);
+  const response = await requestMyDocumentsApi("/folders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ folderName }),
+  });
+  return (await response.json()).folder;
+});
+
+ipcMain.handle("my-documents:upload-file", async (event, file) => {
+  assertDashboardIpcCaller(event);
+  if (
+    !file ||
+    typeof file.fileName !== "string" ||
+    file.fileName.length > 255 ||
+    typeof file.fileType !== "string" ||
+    typeof file.uploadId !== "string" ||
+    file.uploadId.length > 100 ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(file.folderId || "root")
+  ) {
+    throw new TypeError("Invalid file upload details.");
+  }
+  const source = file.bytes;
+  const bytes = ArrayBuffer.isView(source)
+    ? Buffer.from(source.buffer, source.byteOffset, source.byteLength)
+    : source instanceof ArrayBuffer
+      ? Buffer.from(source)
+      : null;
+  if (!bytes || bytes.length === 0 || bytes.length > 25 * 1024 * 1024) {
+    throw new RangeError("Choose a non-empty file of 25 MB or less.");
+  }
+  return uploadMyDocumentRequest(event, file, bytes);
+});
+
+async function requestMyDocumentContent(fileId) {
+  assertMyDocId(fileId);
+  const response = await requestMyDocumentsApi(
+    `/files/${encodeURIComponent(fileId)}/content`,
+  );
+  let fileName = response.headers.get("x-file-name") || "document";
+  try {
+    fileName = decodeURIComponent(fileName);
+  } catch {
+    throw new Error("The document has an invalid filename.");
+  }
+  return {
+    bytes: Buffer.from(await response.arrayBuffer()),
+    fileName,
+    fileType: response.headers.get("content-type") || "application/octet-stream",
+  };
+}
+
+ipcMain.handle("my-documents:get-file", async (event, fileId) => {
+  assertDashboardIpcCaller(event);
+  const file = await requestMyDocumentContent(fileId);
+  return {
+    fileName: file.fileName,
+    fileType: file.fileType,
+    bytes: new Uint8Array(file.bytes),
+  };
+});
+
+ipcMain.handle("my-documents:download-file", async (event, fileId) => {
+  assertDashboardIpcCaller(event);
+  const file = await requestMyDocumentContent(fileId);
+  const fileName = path.basename(file.fileName);
+  if (!fileName || /[\u0000-\u001f]/.test(fileName)) {
+    throw new Error("The document has an invalid filename.");
+  }
+  const result = await dialog.showSaveDialog(win, { defaultPath: fileName });
+  if (result.canceled || !result.filePath) return { cancelled: true };
+  await fs.writeFile(result.filePath, file.bytes);
+  return { cancelled: false };
+});
+
+ipcMain.handle("my-documents:delete-file", async (event, fileId) => {
+  assertDashboardIpcCaller(event);
+  assertMyDocId(fileId);
+  const response = await requestMyDocumentsApi(
+    `/files/${encodeURIComponent(fileId)}`,
+    { method: "DELETE" },
+  );
+  return response.json();
+});
 
 function getPageIntelService() {
   if (!pageIntelService) {
@@ -1696,8 +1950,13 @@ ipcMain.handle("capture:export-csv", async (event, options = {}) => {
 /* App Lifecycle                                        */
 /* ---------------------------------------------------- */
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
+  try {
+    await startLocalBackend();
+  } catch (error) {
+    console.error("[Jarvis] Unable to start the local backend:", error.message);
+  }
   createWindow();
   startNetworkWatcher();
 
@@ -1730,4 +1989,5 @@ app.on("window-all-closed", () => {
 
 app.on("will-quit", () => {
   pageIntelService?.dispose().catch(() => {});
+  if (backendServer?.listening) backendServer.close();
 });

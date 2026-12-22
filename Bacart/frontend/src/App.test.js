@@ -135,6 +135,210 @@ test("renders saved coordinate history on the Baccarat board", async () => {
   expect(container.querySelectorAll(".baccarat-marker")).toHaveLength(1);
 });
 
+test("compares adjacent coordinates by their colors and refreshes the comparison", async () => {
+  const firstResults = [
+    { x: 0, y: 0, result: "Player", value: "9", color: "#EC2024" },
+    { x: 1, y: 0, result: "Banker", value: "4", color: "#EC2024" },
+    { x: 0, y: 1, result: "Tie", value: "5", color: "#159252" },
+    { x: 1, y: 1, result: "Player", value: "5", color: "#EC2024" },
+    { x: 2, y: 0, result: "Tie", value: "4", color: "#2E83FF" },
+    { x: 3, y: 5, result: "Banker", value: "9", color: "#EC2024" },
+  ];
+  const refreshedResults = firstResults.map((result) =>
+    result.y === 0 && result.x === 1
+      ? { ...result, color: "#2E83FF" }
+      : result.y === 0 && result.x === 2
+        ? { ...result, color: "#EC2024" }
+        : result,
+  );
+  mockFetch
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        success: true,
+        coordinateHistory: { found: true, count: firstResults.length, results: firstResults },
+      }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        success: true,
+        coordinateHistory: {
+          found: true,
+          count: refreshedResults.length,
+          results: refreshedResults,
+        },
+      }),
+    });
+
+  const { container } = render(<App />);
+
+  expect(
+    await screen.findByText("Round-history comparison"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("X = 0")).toBeInTheDocument();
+  expect(screen.getByText("X = 3")).toBeInTheDocument();
+  const comparisonTable = container.querySelector(".round-comparison-table");
+  const matrixRows = comparisonTable.querySelectorAll("tbody tr");
+  expect(matrixRows).toHaveLength(6);
+  expect(
+    Array.from(matrixRows, (row) => row.querySelector("th").textContent),
+  ).toEqual(["0", "1", "2", "3", "4", "5"]);
+  expect(container.querySelectorAll(".round-comparison-chip.same")).toHaveLength(
+    2,
+  );
+  expect(
+    container.querySelectorAll(".round-comparison-chip.not-same"),
+  ).toHaveLength(1);
+  expect(
+    comparisonTable.querySelector(".round-comparison-chip.not-same"),
+  ).toHaveTextContent("NOT");
+  expect(
+    container.querySelectorAll(".round-comparison-chip.not-comparable"),
+  ).toHaveLength(1);
+  expect(comparisonTable).not.toHaveTextContent("#EC2024");
+  expect(comparisonTable).not.toHaveTextContent("#159252");
+  const sameCell = comparisonTable.querySelector(
+    'td[data-x="1"][data-y="0"]',
+  );
+  expect(
+    sameCell.querySelector(
+      ".round-comparison-number-wrap .round-comparison-chip.same",
+    ),
+  ).toBeInTheDocument();
+  const sameCellNumbers = sameCell.querySelectorAll(
+    ".round-comparison-number-chip",
+  );
+  expect(sameCellNumbers).toHaveLength(1);
+  expect(sameCellNumbers[0]).toHaveTextContent("4");
+  expect(sameCellNumbers[0].style.getPropertyValue("--result-color")).toBe(
+    "#EC2024",
+  );
+  expect(comparisonTable).not.toHaveTextContent("vs");
+  const greenRedCell = comparisonTable.querySelector(
+    'td[data-x="1"][data-y="1"]',
+  );
+  expect(
+    greenRedCell.querySelector(".round-comparison-chip.same"),
+  ).toBeInTheDocument();
+  const blueCell = comparisonTable.querySelector('td[data-x="2"][data-y="0"]');
+  expect(
+    blueCell
+      .querySelector(".round-comparison-number-chip")
+      .style.getPropertyValue("--result-color"),
+  ).toBe("#2E83FF");
+  expect(
+    comparisonTable
+      .querySelector('td[data-x="0"][data-y="1"]')
+      .querySelector(".round-comparison-number-chip")
+      .style.getPropertyValue("--result-color"),
+  ).toBe("#159252");
+  expect(
+    comparisonTable
+      .querySelector('td[data-x="3"][data-y="5"]')
+      .querySelector(".round-comparison-chip.not-comparable"),
+  ).toHaveTextContent("N/A");
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+  await waitFor(() => {
+    expect(container.querySelectorAll(".round-comparison-chip.same")).toHaveLength(
+      1,
+    );
+    expect(
+      container.querySelectorAll(".round-comparison-chip.not-same"),
+    ).toHaveLength(2);
+  });
+});
+
+test("shows WIN, LOSS, or NO in row five from column comparison counts", async () => {
+  const colorsByColumn = [
+    Array(6).fill("#EC2024"),
+    ["#EC2024", "#EC2024", "#2E83FF", "#2E83FF", "#EC2024", "#EC2024"],
+    ["#2E83FF", "#2E83FF", "#EC2024", "#2E83FF", "#EC2024", "#EC2024"],
+    ["#2E83FF", "#2E83FF", "#2E83FF", "#2E83FF", "#2E83FF", "#159252"],
+  ];
+  const results = colorsByColumn.flatMap((column, x) =>
+    column.map((color, y) => ({
+      x,
+      y,
+      result:
+        color === "#159252"
+          ? "Tie"
+          : color === "#EC2024"
+            ? "Banker"
+            : "Player",
+      value: String(y + 1),
+      color,
+    })),
+  );
+  mockRoundHistory({
+    success: true,
+    coordinateHistory: { found: true, count: results.length, results },
+  });
+
+  const { container } = render(<App />);
+  await screen.findByText("Round-history comparison");
+
+  const comparisonTable = container.querySelector(".round-comparison-table");
+  const rowFiveCell = (x) =>
+    comparisonTable.querySelector(`td[data-x="${x}"][data-y="5"]`);
+  expect(
+    rowFiveCell(0).querySelector(".round-comparison-outcome-chip"),
+  ).toHaveTextContent("NO");
+  expect(
+    rowFiveCell(1).querySelector(".round-comparison-outcome-chip.win"),
+  ).toHaveTextContent("WIN");
+  expect(
+    rowFiveCell(1).querySelector(".round-comparison-chip.same"),
+  ).toHaveTextContent("SAME");
+  expect(
+    rowFiveCell(2).querySelector(".round-comparison-outcome-chip.loss"),
+  ).toHaveTextContent("LOSS");
+  expect(
+    rowFiveCell(2).querySelector(".round-comparison-chip.same"),
+  ).toHaveTextContent("SAME");
+  expect(
+    rowFiveCell(3).querySelector(".round-comparison-outcome-chip.no"),
+  ).toHaveTextContent("NO");
+  expect(
+    rowFiveCell(3).querySelector(".round-comparison-chip.same"),
+  ).toHaveTextContent("SAME");
+});
+
+test("toggles GREEN comparison mapping from RED to BLUE", async () => {
+  mockRoundHistory({
+    success: true,
+    coordinateHistory: {
+      found: true,
+      count: 2,
+      results: [
+        { x: 0, y: 0, result: "Tie", value: "7", color: "#159252" },
+        { x: 1, y: 0, result: "Banker", value: "8", color: "#EC2024" },
+      ],
+    },
+  });
+
+  const { container } = render(<App />);
+  await screen.findByText("Round-history comparison");
+
+  const redModeToggle = screen.getByLabelText("Green/Tie as RED");
+  expect(redModeToggle).toBeChecked();
+  const comparisonCell = container.querySelector(
+    'td[data-x="1"][data-y="0"]',
+  );
+  expect(
+    comparisonCell.querySelector(".round-comparison-chip.same"),
+  ).toHaveTextContent("SAME");
+
+  fireEvent.click(redModeToggle);
+
+  expect(screen.getByLabelText("Green/Tie as BLUE")).not.toBeChecked();
+  expect(
+    comparisonCell.querySelector(".round-comparison-chip.not-same"),
+  ).toHaveTextContent("NOT");
+});
+
 test("highlights the bead immediately before the previous occurrence of Recent -1", async () => {
   mockRoundHistory({
     success: true,

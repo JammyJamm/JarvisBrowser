@@ -10,7 +10,7 @@
     "start": "electron .",
     "backend": "node backend/server.js",
     "ollama": "node scripts/ensure-ollama.js",
-    "dev": "concurrently -k \"npm run backend\" \"npm run ollama\" \"npm start\"",
+    "dev": "concurrently -k \"npm run ollama\" \"npm start\"",
     "test": "node tests/run-all-tests.js",
     "validate": "node tests/validate.js",
     "build": "npm run build:ui",
@@ -23,7 +23,9 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@playwright/mcp": "^0.0.75",
+    "@supabase/supabase-js": "^2.109.0",
     "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
     "express": "^5.1.0",
     "firebase": "^12.18.0",
     "node-fetch": "^2.7.0",
