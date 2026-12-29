@@ -2569,7 +2569,7 @@ body[data-theme="dark"] .quick-icon-dark {
 
 .payment-approval-panel dl > div {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
+  grid-template-columns: 88px minmax(0, 1fr);
   gap: 8px;
 }
 

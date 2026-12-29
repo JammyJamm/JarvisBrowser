@@ -489,13 +489,23 @@ try {
   assert.equal(taskResult.paymentDeclined, true);
   assert.equal(taskResult.actions.length, 2);
   assert.equal(planIndex, 3);
-  assert.deepEqual(approvalRequests, [
+  assert.equal(approvalRequests.length, 1);
+  assert.deepEqual(
+    Object.fromEntries(
+      ["merchant", "amount", "action", "risk", "target"].map((key) => [
+        key,
+        approvalRequests[0][key],
+      ]),
+    ),
     {
       merchant: "flipkart.test",
       amount: "₹99,999",
       action: "Pay now",
+      risk: "financial",
+      target: "Pay now",
     },
-  ]);
+  );
+  assert.match(approvalRequests[0].consequence, /charge ₹99,999/);
   assert.equal(await page.evaluate(() => window.paymentSubmitted), false);
 
   const uploadFilePath = path.join(mcpSession.outputDir, "test-upload.txt");

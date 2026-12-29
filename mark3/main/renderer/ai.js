@@ -22,9 +22,11 @@
   );
   const approvalPanel = document.getElementById("paymentApprovalPanel");
   const approvalMerchant = document.getElementById("paymentApprovalMerchant");
+  const approvalTarget = document.getElementById("paymentApprovalTarget");
   const approvalAmount = document.getElementById("paymentApprovalAmount");
   const approvalAmountRow = document.getElementById("approvalAmountRow");
   const approvalAction = document.getElementById("paymentApprovalAction");
+  const approvalConsequence = document.getElementById("paymentApprovalConsequence");
   const approveButton = document.getElementById("approvePaymentButton");
   const denyButton = document.getElementById("denyPaymentButton");
 
@@ -309,6 +311,7 @@
       page_revalidation: "Page revalidation",
       tool_execution: "Browser tool execution",
       page_verification: "Page verification",
+      verification_refresh: "Fresh verification snapshot",
       goal_verification: "Goal verification",
       task_verification: "Task outcome check",
       result_processing: "Result processing",
@@ -435,6 +438,43 @@
       progress.state === "planner_deterministic"
     ) {
       addTaskStep(task, progress.message);
+    } else if (progress.state === "verification_result") {
+      const evidence = Array.isArray(progress.evidence)
+        ? progress.evidence.filter(Boolean).join(" · ")
+        : "";
+      addTaskStep(
+        task,
+        `Outcome check (${progress.verificationMode || "unknown"}): ${progress.status || "uncertain"}${evidence ? ` · Evidence: “${evidence}”` : ""}`,
+        null,
+        progress.status === "completed" ? "complete" : "info",
+      );
+    } else if (progress.state === "verification_observation_unavailable") {
+      addTaskStep(
+        task,
+        `Could not refresh evidence: ${progress.message || "the page snapshot was unavailable."}`,
+        null,
+        "skipped",
+      );
+    } else if (progress.state === "task_outcome") {
+      const evidence = Array.isArray(progress.evidence)
+        ? progress.evidence.filter(Boolean).join(" · ")
+        : "";
+      const metrics = [
+        `${progress.durationMs || 0} ms total`,
+        `${progress.totalLlmInferenceMs || 0} ms LLM`,
+        `${progress.totalPromptTokens || 0} prompt / ${progress.totalGeneratedTokens || 0} generated tokens`,
+        `${progress.completedActions || 0} browser actions`,
+        `${progress.verificationAttempts || 0} verifier calls`,
+        `${progress.verificationRefreshCount || 0} evidence refreshes`,
+        `${progress.plannerRetryCount || 0} planner retries`,
+        `${progress.actionRecoveryCount || 0} action recoveries`,
+      ].join(" · ");
+      addTaskStep(
+        task,
+        `${progress.taskState || "UNKNOWN"}: ${progress.message || "Task finished."} (${metrics})${evidence ? ` · Evidence: “${evidence}”` : ""}${progress.verificationUncertain ? " · Verification remains uncertain." : ""}`,
+        null,
+        progress.success ? "complete" : "info",
+      );
     } else if (progress.state === "ocr_evidence") {
       addTaskOcrEvidence(task, progress);
     } else if (progress.state === "working") {
@@ -443,14 +483,6 @@
         "executing",
         4,
         "Playwright MCP is carrying out a validated browser action.",
-        "yes",
-      );
-    } else if (progress.state === "waiting_for_payment_approval") {
-      task.status.textContent = progress.message || "Waiting for your approval before continuing.";
-      updateArchitectureCondition(
-        "approval",
-        5,
-        "User approval is required before this action.",
         "yes",
       );
     } else if (progress.state === "waiting_for_user_approval") {
@@ -463,7 +495,7 @@
       );
     } else if (progress.state === "task_state") {
       if (
-        ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "BLOCKED"].includes(
+        ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "BLOCKED", "NEEDS_USER_INPUT"].includes(
           progress.taskState,
         )
       ) {
@@ -501,11 +533,14 @@
     }
   }
 
-  function showPaymentApproval(request) {
+  function showActionApproval(request) {
     if (!request || request.taskId !== activeTaskId || !approvalPanel) return;
     pendingApproval = request;
     if (approvalMerchant) {
       approvalMerchant.textContent = request.merchant || "Current merchant";
+    }
+    if (approvalTarget) {
+      approvalTarget.textContent = request.target || request.merchant || "Current page";
     }
     if (approvalAmount) {
       approvalAmount.textContent = request.amount || "Amount not detected";
@@ -513,7 +548,11 @@
     if (approvalAmountRow) approvalAmountRow.hidden = !request.amount;
     if (approvalAction) {
       approvalAction.textContent =
-        request.action || "Submit this payment or order";
+        request.action || "Continue with this action";
+    }
+    if (approvalConsequence) {
+      approvalConsequence.textContent =
+        request.consequence || "This action may make an external change.";
     }
     approvalPanel.hidden = false;
     approveButton?.focus();
@@ -523,14 +562,20 @@
     );
   }
 
-  async function respondToPaymentApproval(approved) {
+  async function respondToActionApproval(approved) {
     const request = pendingApproval;
     if (!request) return;
     pendingApproval = null;
     if (approvalPanel) approvalPanel.hidden = true;
 
     try {
-      await window.pageAgentAPI.respondToPaymentApproval(
+      const respond =
+        window.pageAgentAPI.respondToActionApproval ||
+        window.pageAgentAPI.respondToPaymentApproval;
+      if (typeof respond !== "function") {
+        throw new Error("Action approval is unavailable in this window.");
+      }
+      await respond(
         request.requestId,
         approved,
       );
@@ -542,7 +587,7 @@
       );
     } catch (error) {
       setStatus(error?.message || "Could not send the approval decision.", "error");
-      logToPanel("Payment approval response failed", error?.message || error);
+      logToPanel("Action approval response failed", error?.message || error);
     }
   }
 
@@ -583,7 +628,9 @@
       if (task) {
         task.status.hidden = true;
         if (
-          ["PARTIALLY_COMPLETED", "BLOCKED"].includes(result.taskState) ||
+          ["PARTIALLY_COMPLETED", "BLOCKED", "NEEDS_USER_INPUT"].includes(
+            result.taskState,
+          ) ||
           result.paymentDeclined
         ) {
           markPendingSteps(task, "paused");
@@ -600,8 +647,8 @@
           ? "cancelled"
           : result.taskState === "COMPLETED" || (!result.taskState && result.success)
             ? "complete"
-            : result.taskState === "BLOCKED"
-              ? "approval-declined"
+            : ["BLOCKED", "NEEDS_USER_INPUT"].includes(result.taskState)
+              ? "partial"
               : result.taskState === "FAILED"
                 ? "error"
                 : "partial",
@@ -611,7 +658,9 @@
       );
       setStatus(
         result.reply || "The requested outcome could not be verified.",
-        result.success ? "ready" : "error",
+        result.success || result.taskState === "NEEDS_USER_INPUT"
+          ? "ready"
+          : "error",
       );
       logToPanel(
         result.cancelled ? "Task stopped" : "Task result",
@@ -670,7 +719,10 @@
   }
 
   window.pageAgentAPI?.onTaskProgress?.(handleTaskProgress);
-  window.pageAgentAPI?.onPaymentApprovalRequired?.(showPaymentApproval);
+  const subscribeToApproval =
+    window.pageAgentAPI?.onActionApprovalRequired ||
+    window.pageAgentAPI?.onPaymentApprovalRequired;
+  subscribeToApproval?.(showActionApproval);
 
   submitButton?.addEventListener("click", () => {
     const command = input?.value.trim();
@@ -684,10 +736,10 @@
     void checkOllamaConnection();
   });
   approveButton?.addEventListener("click", () => {
-    respondToPaymentApproval(true);
+    respondToActionApproval(true);
   });
   denyButton?.addEventListener("click", () => {
-    respondToPaymentApproval(false);
+    respondToActionApproval(false);
   });
 
   input?.addEventListener("keydown", (event) => {

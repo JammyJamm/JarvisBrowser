@@ -207,6 +207,8 @@ async function runSmokeTest() {
               merchant: "shop.example",
               amount: "$10.00",
               action: "Pay now",
+              target: "Pay now",
+              consequence: "This may charge $10.00 and submit a financial transaction.",
             });
             return new Promise((resolve) => {
               window.__resolvePaymentApproval = (approved) => resolve({
@@ -551,6 +553,11 @@ async function runSmokeTest() {
       "shop.example",
     );
     assert.strictEqual(await page.textContent("#paymentApprovalAmount"), "$10.00");
+    assert.strictEqual(await page.textContent("#paymentApprovalTarget"), "Pay now");
+    assert.match(
+      await page.textContent("#paymentApprovalConsequence"),
+      /charge \$10\.00/,
+    );
     await page.locator("#denyPaymentButton").click();
     await page.waitForFunction(() => window.__paymentApprovals.length === 1);
     assert.strictEqual(

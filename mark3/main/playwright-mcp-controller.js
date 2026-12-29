@@ -932,6 +932,11 @@ class PlaywrightMcpController {
       session.page = fallbackPage;
     }
 
+    const settleMs = Number.isInteger(options.settleMs)
+      ? Math.min(1000, Math.max(0, options.settleMs))
+      : 0;
+    if (settleMs > 0) await waitForRetry(settleMs, options.signal);
+
     const snapshotOptions = {};
     if (typeof options.target === "string" && options.target) {
       snapshotOptions.target = options.target;

@@ -157,11 +157,15 @@ try {
     assert.equal(body.format.properties.actions.maxItems, 1);
     assert.deepEqual(
       actionSchemas.map((schema) => schema.properties.action.enum[0]),
-      ["chat", "answer", "navigate", "scroll", "click", "type", "select", "upload"],
+      ["chat", "answer", "ask_user", "navigate", "scroll", "click", "type", "select", "upload"],
     );
     assert.deepEqual(
       actionSchemas.find((schema) => schema.properties.action.enum[0] === "navigate").required,
       ["action", "url"],
+    );
+    assert.deepEqual(
+      actionSchemas.find((schema) => schema.properties.action.enum[0] === "ask_user").required,
+      ["action", "question"],
     );
     assert.deepEqual(
       actionSchemas.find((schema) => schema.properties.action.enum[0] === "type").required,
@@ -394,8 +398,10 @@ try {
       },
     },
   );
-  assert.equal(searchTask.success, true);
-  assert.equal(searchTaskPlannerCalls, 2);
+  assert.equal(searchTask.success, false);
+  assert.equal(searchTask.taskState, "PARTIALLY_COMPLETED");
+  assert.match(searchTask.reply, /couldn't verify|final state/i);
+  assert.equal(searchTaskPlannerCalls, 3);
   assert.deepEqual(
     searchTaskExecutions.map(({ plan }) => plan.type),
     ["type", "click"],
@@ -983,6 +989,32 @@ try {
     ["UNDERSTANDING", "PLANNING", "COMPLETED"],
   );
 
+  globalThis.fetch = async () =>
+    ollamaResponse({
+      action: "ask_user",
+      question: "Which of these materially different options should I choose?",
+    });
+  let clarificationActionCalls = 0;
+  const clarificationTask = await aiEngine.runBrowserTask(
+    "Choose the best option for me",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => ({
+        url: "https://example.test/results",
+        title: "Results",
+        text: "Several options are available.",
+        elements: [],
+      }),
+      executeAction: async () => {
+        clarificationActionCalls += 1;
+        return { success: true };
+      },
+    },
+  );
+  assert.equal(clarificationTask.taskState, "NEEDS_USER_INPUT");
+  assert.match(clarificationTask.reply, /which of these/i);
+  assert.equal(clarificationActionCalls, 0);
+
   const searchScenario = await runAnswerScenario(
     "Search for current iPhone 16 Pro prices",
     {
@@ -1006,7 +1038,7 @@ try {
     throw new Error("A deterministic search should not invoke Ollama.");
   };
   const verifiedSearch = await verifyBrowserTask(
-    'Search for "qwen performance test" and identify a matching result.',
+    "Search for qwen performance test",
     {
       url: "https://example.test/search?q=qwen+performance+test",
       title: "Search results for qwen performance test",
@@ -1023,6 +1055,263 @@ try {
   );
   assert.equal(verifiedSearch.status, "completed");
   assert.equal(deterministicSearchLlmCalls, 0);
+
+  let variantSearchVerificationCalls = 0;
+  globalThis.fetch = async () => {
+    variantSearchVerificationCalls += 1;
+    return ollamaChatResponse({
+      status: "partially_completed",
+      reply: "Only a similar model is shown; the requested variant is not verified.",
+      evidence: ["Series X 7000"],
+      remaining: ["Confirm the exact requested model."],
+      canContinue: false,
+    });
+  };
+  const similarModelSearch = await verifyBrowserTask(
+    "Search for Series X 700",
+    {
+      url: "https://example.test/search?q=series+x+700",
+      title: "Search results",
+      text: "Series X 7000",
+      elements: [
+        {
+          kind: "link",
+          label: "Series X 7000",
+          href: "https://example.test/result",
+        },
+      ],
+    },
+    [],
+  );
+  assert.equal(similarModelSearch.status, "partially_completed");
+  assert.equal(
+    variantSearchVerificationCalls,
+    1,
+    "A longer model number must not satisfy a shorter requested model number.",
+  );
+
+  let purchaseResultVerificationCalls = 0;
+  globalThis.fetch = async () => {
+    purchaseResultVerificationCalls += 1;
+    return ollamaChatResponse({
+      status: "partially_completed",
+      reply: "The requested item appears in search results but has not been purchased.",
+      evidence: ["iPhone 18"],
+      remaining: ["Select the matching item and complete checkout."],
+      canContinue: true,
+    });
+  };
+  const unpurchasedSearchResult = await verifyBrowserTask(
+    "Buy iPhone 18",
+    {
+      url: "https://example.test/search?q=iphone+18",
+      title: "Search results for iPhone 18",
+      text: "iPhone 18. Search results.",
+      elements: [
+        { kind: "link", label: "iPhone 18", href: "https://example.test/item" },
+        { kind: "button", label: "Add to cart" },
+      ],
+    },
+    [],
+  );
+  assert.equal(unpurchasedSearchResult.status, "partially_completed");
+  assert.equal(purchaseResultVerificationCalls, 1);
+
+  let verifierRequest;
+  const longVerificationPage = {
+    url: "https://example.test/profile",
+    title: "Profile settings",
+    text: `${Array.from(
+      { length: 180 },
+      (_, index) => `Unrelated section ${index}: account preferences and display options.`,
+    ).join("\n")}\nProfile updated successfully.`,
+    elements: [
+      { kind: "button", label: "Save profile" },
+      { kind: "link", label: "Profile overview", href: "https://example.test/profile" },
+    ],
+  };
+  globalThis.fetch = async (_url, request) => {
+    verifierRequest = JSON.parse(request.body);
+    return ollamaChatResponse(
+      completedTaskVerification(
+        "Profile updated successfully.",
+        "The profile update is confirmed.",
+      ),
+    );
+  };
+  const compactVerification = await verifyBrowserTask(
+    "Update the profile and confirm the saved state.",
+    longVerificationPage,
+    [],
+  );
+  const verifierPrompt = getRequestPrompt(verifierRequest);
+  const observedPageJson = verifierPrompt.match(
+    /Observed page:\n([\s\S]*?)\n\nVerified browser download events:/,
+  )?.[1];
+  assert(observedPageJson);
+  assert(JSON.parse(observedPageJson).text.length <= 2400);
+  assert.match(JSON.parse(observedPageJson).text, /section 90/i);
+  assert(verifierRequest.options.num_ctx <= 4096);
+  assert(verifierRequest.options.num_predict <= 160);
+  assert.equal(compactVerification.status, "completed");
+
+  let refreshSnapshotCount = 0;
+  let refreshVerifierCalls = 0;
+  const refreshProgress = [];
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      refreshVerifierCalls += 1;
+      return ollamaChatResponse(
+        refreshVerifierCalls === 1
+          ? {
+              status: "partially_completed",
+              reply: "The updated page has not appeared yet.",
+              evidence: [],
+              remaining: ["Re-observe the updated page."],
+              canContinue: false,
+            }
+          : completedTaskVerification(
+              "Profile updated successfully.",
+              "The profile update is confirmed.",
+            ),
+      );
+    }
+    return ollamaResponse({
+      action: "answer",
+      answer: "The current page may confirm the profile update.",
+    });
+  };
+  const refreshedTask = await aiEngine.runBrowserTask(
+    "Update the generic profile and confirm the saved state.",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async (options = {}) => {
+        refreshSnapshotCount += 1;
+        if (refreshSnapshotCount === 1) {
+          return {
+            url: "https://example.test/profile",
+            title: "Profile",
+            text: "Loading profile update.",
+            elements: [],
+          };
+        }
+        assert.equal(options.purpose, "goal_verification_refresh");
+        assert.equal(options.settleMs, 500);
+        return {
+          url: "https://example.test/profile",
+          title: "Profile updated",
+          text: "Profile updated successfully.",
+          elements: [],
+        };
+      },
+      executeAction: async () => {
+        throw new Error("An answer-only scenario should not execute browser actions.");
+      },
+      onProgress: async (event) => refreshProgress.push(event),
+    },
+  );
+  assert.equal(refreshedTask.success, true);
+  assert.equal(refreshSnapshotCount, 2);
+  assert.equal(refreshVerifierCalls, 2);
+  assert.equal(refreshedTask.page.text, "Profile updated successfully.");
+  assert(
+    refreshProgress.some(
+      ({ state, stage, phase }) =>
+        state === "trace" &&
+        stage === "verification_refresh" &&
+        phase === "completed",
+    ),
+  );
+  const taskOutcome = refreshProgress.find(
+    ({ state }) => state === "task_outcome",
+  );
+  assert.equal(taskOutcome.taskState, "COMPLETED");
+  assert.equal(taskOutcome.verificationAttempts, 2);
+  assert.deepEqual(taskOutcome.evidence, ["Profile updated successfully."]);
+
+  let unchangedVerifierCalls = 0;
+  let unchangedSnapshotCalls = 0;
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      unchangedVerifierCalls += 1;
+      return ollamaChatResponse({
+        status: "partially_completed",
+        reply: "The requested change is not yet observable.",
+        evidence: [],
+        remaining: ["Wait for observable confirmation."],
+        canContinue: false,
+      });
+    }
+    return ollamaResponse({
+      action: "answer",
+      answer: "The current page does not show confirmation.",
+    });
+  };
+  const unchangedPage = {
+    url: "https://example.test/profile",
+    title: "Profile",
+    text: "The profile save may still be processing.",
+    elements: [],
+  };
+  const uncertainTask = await aiEngine.runBrowserTask(
+    "Update the profile and confirm the saved state.",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => {
+        unchangedSnapshotCalls += 1;
+        return unchangedPage;
+      },
+      executeAction: async () => {
+        throw new Error("An answer-only scenario should not execute a browser action.");
+      },
+    },
+  );
+  assert.equal(uncertainTask.taskState, "PARTIALLY_COMPLETED");
+  assert.equal(uncertainTask.success, false);
+  assert.equal(uncertainTask.verificationUncertain, true);
+  assert.equal(unchangedSnapshotCalls, 2);
+  assert.equal(unchangedVerifierCalls, 1);
+
+  let unavailableSnapshotCalls = 0;
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    return isTaskVerificationRequest(body)
+      ? ollamaChatResponse({
+          status: "partially_completed",
+          reply: "The result is not yet observable.",
+          evidence: [],
+          remaining: ["Re-observe the current page."],
+          canContinue: false,
+        })
+      : ollamaResponse({
+          action: "answer",
+          answer: "The current page does not show confirmation.",
+        });
+  };
+  const unavailableRefreshTask = await aiEngine.runBrowserTask(
+    "Update the profile and confirm the saved state.",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => {
+        unavailableSnapshotCalls += 1;
+        if (unavailableSnapshotCalls > 1) {
+          throw new Error("The browser snapshot service is unavailable.");
+        }
+        return unchangedPage;
+      },
+      executeAction: async () => {
+        throw new Error("An answer-only scenario should not execute a browser action.");
+      },
+    },
+  );
+  assert.equal(unavailableRefreshTask.taskState, "PARTIALLY_COMPLETED");
+  assert.equal(unavailableRefreshTask.verificationUncertain, true);
+  assert.match(
+    unavailableRefreshTask.verificationRefreshError,
+    /snapshot service is unavailable/i,
+  );
 
   const navigationScenario = await runAnswerScenario(
     "Open https://example.test/help",
@@ -1114,7 +1403,16 @@ try {
     ),
     true,
   );
-
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      { url: "https://mail.example/compose", text: "" },
+      { type: "click" },
+      { kind: "button", label: "Send" },
+      { requireApprovalForExternalCommitments: false },
+    ),
+    false,
+    "The configured policy may permit non-financial external commitments.",
+  );
   let sendActionExecutions = 0;
   const approvalProgress = [];
   globalThis.fetch = async () =>
@@ -1144,11 +1442,40 @@ try {
       onProgress: async (event) => approvalProgress.push(event),
     },
   );
-  assert.equal(declinedEmailSend.taskState, "BLOCKED");
+  assert.equal(declinedEmailSend.taskState, "NEEDS_USER_INPUT");
   assert.equal(sendActionExecutions, 0);
   assert(
     approvalProgress.some(({ state }) => state === "waiting_for_user_approval"),
   );
+
+  let expiredApprovalExecutions = 0;
+  globalThis.fetch = async () =>
+    ollamaResponse({
+      action: "click",
+      targetId: 0,
+      answer: "Send the prepared message.",
+    });
+  const expiredApprovalTask = await aiEngine.runBrowserTask(
+    "Send the prepared message",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => ({
+        url: "https://example.test/compose",
+        title: "Compose",
+        text: "Message ready to send.",
+        elements: [{ id: 0, ref: "e1", kind: "button", label: "Send" }],
+      }),
+      requestUserApproval: async () => null,
+      executeAction: async () => {
+        expiredApprovalExecutions += 1;
+        return { success: true };
+      },
+    },
+  );
+  assert.equal(expiredApprovalTask.taskState, "NEEDS_USER_INPUT");
+  assert.equal(expiredApprovalTask.approvalExpired, true);
+  assert.equal(expiredApprovalTask.approvalDeclined, false);
+  assert.equal(expiredApprovalExecutions, 0);
 
   let uploadPrompt = "";
   let uploadSelections = 0;
@@ -1187,7 +1514,7 @@ try {
       },
     },
   );
-  assert.equal(declinedUpload.taskState, "BLOCKED");
+  assert.equal(declinedUpload.taskState, "NEEDS_USER_INPUT");
   assert.equal(uploadSelections, 1);
   assert.equal(uploadExecutions, 0);
   assert.doesNotMatch(uploadPrompt, /private-report\.pdf|C:\\Users/);
@@ -1207,6 +1534,82 @@ try {
   );
   assert.equal(fabricatedEvidence.status, "partially_completed");
   assert.equal(fabricatedEvidence.canContinue, true);
+  const purchaseSearchEvidence = aiEngine.validateBrowserTaskVerification(
+    JSON.stringify(
+      completedTaskVerification(
+        "iPhone 18",
+        "The requested purchase is complete.",
+      ),
+    ),
+    {
+      url: "https://shop.example/search?q=iphone+18",
+      title: "Search results",
+      text: "iPhone 18",
+    },
+    [],
+    "Buy iPhone 18",
+  );
+  assert.equal(
+    purchaseSearchEvidence.status,
+    "partially_completed",
+    "Matching search results alone cannot verify an external action.",
+  );
+
+  const unrelatedEvidence = aiEngine.validateBrowserTaskVerification(
+    JSON.stringify(
+      completedTaskVerification(
+        "Help center is open.",
+        "The profile update is complete.",
+      ),
+    ),
+    {
+      url: "https://example.test/help",
+      title: "Help center",
+      text: "Help center is open.",
+    },
+    [],
+    "Update the profile",
+  );
+  assert.equal(unrelatedEvidence.status, "partially_completed");
+  assert.deepEqual(unrelatedEvidence.evidence, []);
+
+  const quotedEvidence = aiEngine.validateBrowserTaskVerification(
+    JSON.stringify({
+      status: "completed",
+      reply: "The profile is updated.",
+      evidence: ['"Profile updated successfully." in text'],
+      remaining: [],
+      canContinue: false,
+    }),
+    {
+      url: "https://example.test/profile",
+      title: "Profile",
+      text: "Profile updated successfully.",
+    },
+    [],
+    "Update the profile",
+  );
+  assert.equal(quotedEvidence.status, "completed");
+  assert.deepEqual(quotedEvidence.evidence, ["Profile updated successfully."]);
+
+  const ungroundedFailure = aiEngine.validateBrowserTaskVerification(
+    JSON.stringify({
+      status: "failed",
+      reply: "The profile update failed.",
+      evidence: [],
+      remaining: [],
+      canContinue: false,
+    }),
+    {
+      url: "https://example.test/profile",
+      title: "Profile",
+      text: "The page is loading.",
+    },
+    [],
+    "Update the profile",
+  );
+  assert.equal(ungroundedFailure.status, "partially_completed");
+  assert.equal(ungroundedFailure.canContinue, true);
 
   let multiStepPlanIndex = 0;
   let multiStepVerificationIndex = 0;
@@ -1451,7 +1854,10 @@ try {
     const body = JSON.parse(request.body);
     if (isTaskVerificationRequest(body)) {
       return ollamaResponse(
-        completedTaskVerification("Product catalog", "I reached the requested page."),
+        completedTaskVerification(
+          "Multi-step task completed.",
+          "I reached the requested page.",
+        ),
       );
     }
     const response =
@@ -1465,7 +1871,7 @@ try {
     getRuntimeDiagnostics: healthyRuntimeDiagnostics,
     getPageSnapshot: async () => ({
       url: "https://shop.example/catalog",
-      text: "Product catalog",
+      text: "Product catalog. Multi-step task completed.",
       elements: [{ id: 0, kind: "button", label: "Continue" }],
     }),
     executeAction: async () => {
@@ -1543,9 +1949,33 @@ try {
     targetId: 0,
     answer: "Submit the payment.",
   };
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      paymentPage,
+      { type: "click" },
+      { kind: "button", label: "Pay now" },
+      { requireApprovalForExternalCommitments: false },
+    ),
+    true,
+    "Financial actions always require approval regardless of policy.",
+  );
+  const unclearPaymentDetails = aiEngine.getPaymentApprovalDetails(
+    {
+      ...paymentPage,
+      text: "Subtotal: ₹1,234. Discount: ₹100. Choose payment method.",
+    },
+    paymentPlan,
+    paymentPage.elements[0],
+  );
+  assert.equal(
+    unclearPaymentDetails.amount,
+    "",
+    "Do not present an unrelated price as the payment amount.",
+  );
   const runApprovalSnapshotScenario = async (approvalText) => {
     let currentPage = paymentPage;
     let actionExecutions = 0;
+    const approvals = [];
     globalThis.fetch = async (_url, request) => {
       const body = JSON.parse(request.body);
       return isTaskVerificationRequest(body)
@@ -1557,9 +1987,10 @@ try {
     const result = await aiEngine.runBrowserTask("Buy this item", {
       getRuntimeDiagnostics: healthyRuntimeDiagnostics,
       getPageSnapshot: async () => currentPage,
-      requestPaymentApproval: async () => {
+      requestPaymentApproval: async (details) => {
+        approvals.push(details);
         currentPage = { ...paymentPage, text: approvalText };
-        return true;
+        return approvals.length === 1;
       },
       executeAction: async () => {
         actionExecutions += 1;
@@ -1570,7 +2001,7 @@ try {
         return { success: true, description: "Payment submitted." };
       },
     });
-    return { result, actionExecutions };
+    return { result, actionExecutions, approvals };
   };
   assert.equal(
     aiEngine.requiresPaymentApproval(paymentPage, { type: "click" }, paymentPage.elements[0]),
@@ -1586,6 +2017,55 @@ try {
       { kind: "button", label: "Add to cart" },
     ),
     false,
+  );
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      {
+        url: "https://shop.example/product/phone",
+        text: "Product details.",
+      },
+      { type: "click" },
+      { kind: "button", label: "Add to cart" },
+    ),
+    false,
+    "Reversible selection actions should not require approval by default.",
+  );
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      {
+        url: "https://shop.example/product/phone",
+        text: "Product details. No payment method is shown.",
+      },
+      { type: "click" },
+      { kind: "button", label: "Buy now" },
+    ),
+    false,
+    "A non-final buy-now control should not trigger premature approval.",
+  );
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      { url: "https://example.test/", text: "" },
+      { type: "click", answer: "Submit the request." },
+      { kind: "button", label: "Submit" },
+    ),
+    true,
+  );
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      { url: "https://example.test/", text: "" },
+      { type: "click", answer: "Submit the search query." },
+      { kind: "button", label: "Search" },
+    ),
+    false,
+  );
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      { url: "https://example.test/", text: "" },
+      { type: "navigate", answer: "Open the payment page." },
+      null,
+    ),
+    false,
+    "Navigation is safe even if its description mentions a consequential page.",
   );
   assert.equal(
     aiEngine.requiresPaymentApproval(
@@ -1636,11 +2116,16 @@ try {
         progress.phase === "completed",
     ),
   );
-  assert.deepEqual(approvalDetails, {
+  const { actionFingerprint, ...visibleApprovalDetails } = approvalDetails;
+  assert.deepEqual(visibleApprovalDetails, {
     merchant: "shop.example",
     amount: "₹1,234.00",
     action: "Pay now",
+    target: "Pay now",
+    risk: "financial",
+    consequence: "This may charge ₹1,234.00 and submit a financial transaction.",
   });
+  assert.equal(typeof actionFingerprint, "string");
 
   let approvedPage = { ...paymentPage };
   globalThis.fetch = async (_url, request) => {
@@ -1671,6 +2156,83 @@ try {
   assert.match(approvedPaymentTask.reply, /order is confirmed/i);
   assert.equal(paymentActionExecutions, 1);
 
+  let continuingPage = {
+    url: "https://example.test/requests",
+    title: "Request",
+    text: "Request ready.",
+    elements: [{ id: 0, kind: "button", label: "Submit request" }],
+  };
+  let continuingPlannerCalls = 0;
+  let continuingVerifierCalls = 0;
+  const continuingExecutions = [];
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      continuingVerifierCalls += 1;
+      return ollamaResponse(
+        continuingVerifierCalls === 1
+          ? {
+              status: "partially_completed",
+              reply: "The request was submitted; its status still needs checking.",
+              evidence: ["Request submitted."],
+              remaining: ["Open the request status."],
+              canContinue: true,
+            }
+          : completedTaskVerification(
+              "Status: complete. Request submitted.",
+              "The submitted request is complete.",
+            ),
+      );
+    }
+    continuingPlannerCalls += 1;
+    return ollamaResponse(
+      continuingPlannerCalls === 1
+        ? {
+            action: "click",
+            targetId: 0,
+            answer: "Submit the request.",
+          }
+        : continuingPlannerCalls === 2
+          ? {
+              action: "click",
+              targetId: 0,
+              answer: "View the request status.",
+            }
+          : {
+              action: "answer",
+              answer: "The request status is complete.",
+            },
+    );
+  };
+  const continuedAfterApproval = await aiEngine.runBrowserTask(
+    "Submit the request and verify its status",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => continuingPage,
+      requestUserApproval: async () => true,
+      executeAction: async ({ plan }) => {
+        continuingExecutions.push(plan.type);
+        continuingPage =
+          plan.type === "click" && continuingExecutions.length === 1
+            ? {
+                ...continuingPage,
+                text: "Request submitted. Status is pending.",
+                elements: [{ id: 0, kind: "link", label: "View status" }],
+              }
+            : {
+                ...continuingPage,
+                text: "Status: complete. Request submitted.",
+                elements: [],
+              };
+        return { success: true };
+      },
+    },
+  );
+  assert.equal(continuedAfterApproval.taskState, "COMPLETED");
+  assert.deepEqual(continuingExecutions, ["click", "click"]);
+  assert.equal(continuingPlannerCalls, 3);
+  assert.equal(continuingVerifierCalls, 2);
+
   const stableTotalApproval = await runApprovalSnapshotScenario(
     "Order total INR 1234. Payment method. Discount: ₹100.00.",
   );
@@ -1684,12 +2246,14 @@ try {
   const changedTotalApproval = await runApprovalSnapshotScenario(
     "Order total: ₹2,000.00. Payment method.",
   );
-  assert.equal(changedTotalApproval.result.taskState, "FAILED");
+  assert.equal(changedTotalApproval.result.taskState, "NEEDS_USER_INPUT");
   assert.equal(
     changedTotalApproval.actionExecutions,
     0,
     "A genuinely changed order total must still prevent the approved action.",
   );
+  assert.equal(changedTotalApproval.approvals.length, 2);
+  assert.equal(changedTotalApproval.approvals[1].amount, "₹2,000.00");
 
   globalThis.fetch = async () =>
     new Response(
@@ -1850,7 +2414,7 @@ try {
     assert.equal(body.stream, false);
     assert.equal(
       body.format.properties.actions.items.oneOf.length,
-      8,
+      9,
     );
     remotePlannerRequests += 1;
     const planResponse =

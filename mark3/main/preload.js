@@ -157,12 +157,20 @@ contextBridge.exposeInMainWorld("pageAgentAPI", {
   runTask: (request) => ipcRenderer.invoke("agent:run-task", request),
   cancelTask: (taskId) =>
     ipcRenderer.invoke("agent:cancel-task", { taskId }),
+  respondToActionApproval: (requestId, approved) =>
+    ipcRenderer.invoke("agent:action-approval-response", {
+      requestId,
+      approved,
+    }),
   respondToPaymentApproval: (requestId, approved) =>
     ipcRenderer.invoke("agent:payment-approval-response", {
       requestId,
       approved,
     }),
   onTaskProgress: createEventSubscriber("agent:task-progress"),
+  onActionApprovalRequired: createEventSubscriber(
+    "agent:action-approval-required",
+  ),
   onPaymentApprovalRequired: createEventSubscriber(
     "agent:payment-approval-required",
   ),

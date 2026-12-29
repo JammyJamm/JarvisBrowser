@@ -447,15 +447,17 @@
                 <section id="assistantLiveView" class="assistant-panel-view" role="tabpanel" aria-labelledby="assistantLiveTab">
                   <div id="aiForm">
                     <div id="assistantConversation" class="assistant-conversation" role="log" aria-label="Browser task activity" aria-live="polite"></div>
-                    <section id="paymentApprovalPanel" class="payment-approval-panel" role="dialog" aria-labelledby="paymentApprovalTitle" hidden>
-                      <h3 id="paymentApprovalTitle">Approve this action?</h3>
-                      <p>Jarvis paused before a sensitive or irreversible browser action. Approval applies to this action only.</p>
+                    <section id="paymentApprovalPanel" class="payment-approval-panel" role="dialog" aria-labelledby="paymentApprovalTitle" aria-live="assertive" hidden>
+                      <h3 id="paymentApprovalTitle">Action approval required</h3>
+                      <p>Review the exact target and consequence. Approval applies to this action only.</p>
                       <dl>
                         <div><dt>Website</dt><dd id="paymentApprovalMerchant"></dd></div>
+                        <div><dt>Target</dt><dd id="paymentApprovalTarget"></dd></div>
                         <div id="approvalAmountRow"><dt>Amount</dt><dd id="paymentApprovalAmount"></dd></div>
                         <div><dt>Action</dt><dd id="paymentApprovalAction"></dd></div>
+                        <div><dt>Effect</dt><dd id="paymentApprovalConsequence"></dd></div>
                       </dl>
-                      <p class="payment-approval-warning">Jarvis will not enter card details, passwords, or one-time codes.</p>
+                      <p class="payment-approval-warning">No response or an expired request will not authorize this action.</p>
                       <div class="payment-approval-controls">
                         <button id="denyPaymentButton" class="subtle-button" type="button">Stop this action</button>
                         <button id="approvePaymentButton" class="primary-button" type="button">Approve this action</button>
@@ -546,7 +548,7 @@
               <div class="architecture-intro-actions"><span class="sample-badge">JARVIS + OLLAMA</span><button class="primary-button" type="button" data-page="assistant"><span class="feather-icon" data-feather="zap" aria-hidden="true"></span> Open Browser Agent</button></div>
             </div>
 
-            <div class="architecture-safety-note"><span class="feather-icon" data-feather="shield" aria-hidden="true"></span><p><strong>Payment approval boundary.</strong> Navigation, search, product discovery, and ordinary page actions run automatically. Jarvis pauses for your approval before submitting a payment or order.</p></div>
+            <div class="architecture-safety-note"><span class="feather-icon" data-feather="shield" aria-hidden="true"></span><p><strong>Action approval boundary.</strong> Browsing, reading, filtering, and reversible actions run automatically. Jarvis asks before external commitments when required by policy, and always before irreversible or financially consequential actions.</p></div>
 
             <section class="dashboard-card architecture-diagram" aria-labelledby="architectureFlowTitle">
               <div class="card-heading"><div><p class="eyebrow">JARVIS BROWSER AUTOMATION</p><h3 id="architectureFlowTitle">Task request to verified browser outcome</h3></div><span class="sample-note">Playwright MCP</span></div>

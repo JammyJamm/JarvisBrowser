@@ -66,7 +66,7 @@ let lastNetworkSignature = "";
 let lastReverseGeocodeRequestAt = 0;
 const activeDownloads = new Map();
 const activeAgentTasks = new Map();
-const pendingPaymentApprovals = new Map();
+const pendingActionApprovals = new Map();
 const hookedSessions = new WeakSet();
 let boundsUpdateGeneration = 0;
 
@@ -119,20 +119,20 @@ function startLocalBackend() {
   return backendModulePromise;
 }
 
-function requestPaymentApproval(sender, taskId, details, signal) {
+function requestActionApproval(sender, taskId, details, signal) {
   if (signal?.aborted) return Promise.reject(makeAbortError());
   if (!sender || sender.isDestroyed()) {
-    return Promise.reject(new Error("The task window is no longer available for payment approval."));
+    return Promise.reject(new Error("The task window is no longer available for action approval."));
   }
 
-  const requestId = `payment_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const requestId = `approval_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
   return new Promise((resolve, reject) => {
     let settled = false;
     const cleanup = () => {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", onAbort);
-      pendingPaymentApprovals.delete(requestId);
+      pendingActionApprovals.delete(requestId);
     };
     const finish = (approved) => {
       if (settled) return;
@@ -146,9 +146,9 @@ function requestPaymentApproval(sender, taskId, details, signal) {
       cleanup();
       reject(makeAbortError());
     };
-    const timeout = setTimeout(() => finish(false), 5 * 60 * 1000);
+    const timeout = setTimeout(() => finish(null), 5 * 60 * 1000);
 
-    pendingPaymentApprovals.set(requestId, {
+    pendingActionApprovals.set(requestId, {
       sender,
       taskId,
       respond: finish,
@@ -160,13 +160,18 @@ function requestPaymentApproval(sender, taskId, details, signal) {
     }
 
     try {
-      sender.send("agent:payment-approval-required", {
+      const request = {
         requestId,
         taskId,
         merchant: details.merchant,
         amount: details.amount,
         action: details.action,
-      });
+        target: details.target,
+        risk: details.risk,
+        consequence: details.consequence,
+      };
+      sender.send("agent:action-approval-required", request);
+      sender.send("agent:payment-approval-required", request);
     } catch (error) {
       if (!settled) {
         settled = true;
@@ -1226,8 +1231,8 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
           ocrCache = null;
         }
       },
-      requestPaymentApproval: (details, { signal } = {}) =>
-        requestPaymentApproval(event.sender, taskId, details, signal),
+      requestUserApproval: (details, { signal } = {}) =>
+        requestActionApproval(event.sender, taskId, details, signal),
       onProgress: async (progress) => sendProgress(progress),
       signal: abortController.signal,
       debug: Boolean(options.debug),
@@ -1259,19 +1264,21 @@ ipcMain.handle("agent:cancel-task", async (event, request = {}) => {
   return { success: true };
 });
 
-ipcMain.handle("agent:payment-approval-response", async (event, request = {}) => {
+const respondToActionApproval = async (event, request = {}) => {
   assertDashboardIpcCaller(event);
   const requestId = String(request?.requestId || "");
   if (typeof request?.approved !== "boolean") {
-    throw new Error("A payment approval decision is required.");
+    throw new Error("An explicit approval decision is required.");
   }
-  const pending = pendingPaymentApprovals.get(requestId);
+  const pending = pendingActionApprovals.get(requestId);
   if (!pending || pending.sender !== event.sender) {
-    throw new Error("This payment approval request is no longer active.");
+    throw new Error("This action approval request is no longer active.");
   }
   pending.respond(request.approved);
   return { success: true };
-});
+};
+ipcMain.handle("agent:action-approval-response", respondToActionApproval);
+ipcMain.handle("agent:payment-approval-response", respondToActionApproval);
 
 ipcMain.handle("traffic:get-saved-home-location", async (event) => {
   if (
