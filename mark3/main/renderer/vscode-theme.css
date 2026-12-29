@@ -92,12 +92,12 @@ textarea:focus-visible {
 }
 
 .primary-nav {
-  gap: 2px;
+  gap: 0;
 }
 
 .nav-link {
   position: relative;
-  min-height: 34px;
+  min-height: 30px;
   gap: 8px;
   padding: 0 8px;
   border-radius: 3px;
@@ -537,9 +537,7 @@ body.sidebar-collapsed .nav-link.active {
   border-radius: 0;
 }
 
-.window-control-icon,
-.window-control .maximize-icon,
-.window-control .restore-icon {
+.window-control-icon {
   width: 11px;
   height: 11px;
 }

@@ -4063,6 +4063,17 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const windowApi = window.electronAPI;
     const setMaximizedState = (isMaximized) => {
       document.body.classList.toggle("window-maximized", isMaximized);
+      const maximizeButton = document.querySelector(
+        '[data-window-action="maximize"]',
+      );
+      const icon = maximizeButton?.querySelector(".window-control-icon");
+      if (icon) {
+        const iconName = isMaximized ? "minimize" : "maximize";
+        icon.dataset.feather = iconName;
+        icon.style.setProperty("--feather-mask", `url("./icon/${iconName}.svg")`);
+      }
+      maximizeButton?.setAttribute("aria-label", isMaximized ? "Restore" : "Maximize");
+      maximizeButton?.setAttribute("title", isMaximized ? "Restore" : "Maximize");
     };
 
     if (windowApi?.onWindowMaximized) {

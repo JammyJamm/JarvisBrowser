@@ -124,27 +124,13 @@ textarea:focus-visible {
   mask: var(--feather-mask) center / contain no-repeat;
 }
 
-.window-control-icon,
-.window-control .maximize-icon,
-.window-control .restore-icon {
+.window-control-icon {
   width: 12px;
   height: 12px;
 }
 
 .window-control:hover {
   background: color-mix(in srgb, var(--color-text) 9%, transparent);
-}
-
-.window-control .restore-icon {
-  display: none;
-}
-
-.window-maximized .window-control .maximize-icon {
-  display: none;
-}
-
-.window-maximized .window-control .restore-icon {
-  display: inline-block;
 }
 
 .window-control-close:hover {

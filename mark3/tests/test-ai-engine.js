@@ -155,7 +155,15 @@ try {
     const body = JSON.parse(request.body);
     assert.deepEqual(
       body.format.properties.actions.items.properties.action.enum,
-      ["answer", "navigate", "scroll", "click", "type", "select", "upload"],
+      ["chat", "answer", "navigate", "scroll", "click", "type", "select", "upload"],
+    );
+    assert.deepEqual(
+      body.format.properties.actions.items.required,
+      ["action", "answer"],
+    );
+    assert.equal(
+      body.format.properties.actions.items.properties.answer.minLength,
+      1,
     );
     return new Response(
       `${JSON.stringify({
@@ -502,6 +510,50 @@ try {
     completedTraceStages.every(
       ({ elapsedMs }) => Number.isFinite(elapsedMs) && elapsedMs >= 0,
     ),
+  );
+
+  let greetingVerificationCalls = 0;
+  let greetingActionCalls = 0;
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      greetingVerificationCalls += 1;
+      return ollamaChatResponse(
+        completedTaskVerification("The page is open.", "The page is open."),
+      );
+    }
+    return ollamaResponse({ action: "chat", answer: "Hi! How can I help?" });
+  };
+  const greetingProgress = [];
+  const greeting = await aiEngine.runBrowserTask("hi", {
+    getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+    getPageSnapshot: async () => ({
+      url: "https://example.test/",
+      title: "Example",
+      text: "Example page",
+      elements: [],
+    }),
+    executeAction: async () => {
+      greetingActionCalls += 1;
+      throw new Error("A conversational greeting must not execute a browser action.");
+    },
+    onProgress: async (event) => greetingProgress.push(event),
+  });
+  assert.equal(greeting.success, true);
+  assert.equal(greeting.taskState, "COMPLETED");
+  assert.equal(greeting.reply, "Hi! How can I help?");
+  assert.equal(greetingVerificationCalls, 0);
+  assert.equal(greetingActionCalls, 0);
+  assert(
+    !greetingProgress.some(
+      ({ stage }) => stage === "goal_verification" || stage === "task_verification",
+    ),
+  );
+  assert.deepEqual(
+    greetingProgress
+      .filter(({ state }) => state === "task_state")
+      .map(({ taskState }) => taskState),
+    ["UNDERSTANDING", "PLANNING", "COMPLETED"],
   );
 
   const searchScenario = await runAnswerScenario(
@@ -1371,7 +1423,7 @@ try {
     assert.equal(body.stream, false);
     assert.equal(
       body.format.properties.actions.items.properties.action.enum.length,
-      7,
+      8,
     );
     remotePlannerRequests += 1;
     const planResponse =
