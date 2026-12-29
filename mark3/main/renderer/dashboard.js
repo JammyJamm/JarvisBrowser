@@ -3087,7 +3087,7 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     document.getElementById("settingCustomSearchField").hidden =
       (values.defaultSearchEngine || "google") !== "custom";
     document.getElementById("settingHomepage").value = values.homepage || "https://example.com";
-    document.getElementById("settingTheme").value = values.theme || "light";
+    document.getElementById("settingTheme").value = values.theme || "dark";
     document.getElementById("settingJsEnabled").checked = values.javascriptEnabled !== false;
     document.getElementById("settingBlockPopups").checked = values.blockPopups !== false;
     document.getElementById("settingHttpsOnly").checked = Boolean(values.httpsOnlyMode);
@@ -3169,10 +3169,16 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
 
   function updateTheme(theme) {
     document.body.dataset.theme = theme;
-    const themeButton = document.querySelector('[data-action="toggle-theme"] .feather-icon');
+    const themeToggle = document.querySelector('[data-action="toggle-theme"]');
+    const themeButton = themeToggle?.querySelector(".feather-icon");
     if (themeButton) {
       themeButton.dataset.feather = theme === "dark" ? "sun" : "moon";
-      initializeFeatherIcons(themeButton.parentElement);
+      initializeFeatherIcons(themeToggle);
+    }
+    if (themeToggle) {
+      const nextTheme = theme === "dark" ? "light" : "dark";
+      themeToggle.setAttribute("aria-label", `Switch to ${nextTheme} theme`);
+      themeToggle.title = `Switch to ${nextTheme} theme`;
     }
     save(keys.theme, theme);
     window.jarvisCore?.settings?.set?.("theme", theme).catch(() => {});

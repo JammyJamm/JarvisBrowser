@@ -12,6 +12,7 @@ const {
   parsePlaywrightSnapshot,
   readCdpEndpoint,
   sanitizePageText,
+  shouldCaptureTaskVisualEvidence,
 } = require("../main/playwright-mcp-controller.js");
 const { chromium } = require("playwright");
 const { default: aiEngine } = await import("../backend/aiEngine.js");
@@ -41,6 +42,27 @@ assert.equal(
 assert.match(
   sanitizePageText("Card number: 4111 1111 1111 1111"),
   /redacted/i,
+);
+assert.equal(
+  shouldCaptureTaskVisualEvidence("Search for a product", {
+    text: "Accessible page content with a visible search field.",
+    elements: [{ kind: "input", label: "Search products" }],
+  }),
+  false,
+);
+assert.equal(
+  shouldCaptureTaskVisualEvidence("Read the text in this image", {
+    text: "Accessible page content.",
+    elements: [{ kind: "button", label: "Open image" }],
+  }),
+  true,
+);
+assert.equal(
+  shouldCaptureTaskVisualEvidence("Find the next control", {
+    text: "",
+    elements: [],
+  }),
+  true,
 );
 
 const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "jarvis-cdp-test-"));

@@ -8,7 +8,7 @@ export const LEGACY_THEME_KEY = "jarvis.dashboard.theme";
 export const SENSITIVE_SETTINGS_KEYS = new Set(["aiAuthToken"]);
 
 export const DEFAULT_SETTINGS = Object.freeze({
-  theme: "light",
+  theme: "dark",
   defaultSearchEngine: "google",
   customSearchUrl: "",
   homepage: "https://example.com",

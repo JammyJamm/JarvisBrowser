@@ -153,17 +153,27 @@ try {
   const plannerMetrics = [];
   globalThis.fetch = async (_url, request) => {
     const body = JSON.parse(request.body);
+    const actionSchemas = body.format.properties.actions.items.oneOf;
+    assert.equal(body.format.properties.actions.maxItems, 1);
     assert.deepEqual(
-      body.format.properties.actions.items.properties.action.enum,
+      actionSchemas.map((schema) => schema.properties.action.enum[0]),
       ["chat", "answer", "navigate", "scroll", "click", "type", "select", "upload"],
     );
     assert.deepEqual(
-      body.format.properties.actions.items.required,
-      ["action", "answer"],
+      actionSchemas.find((schema) => schema.properties.action.enum[0] === "navigate").required,
+      ["action", "url"],
+    );
+    assert.deepEqual(
+      actionSchemas.find((schema) => schema.properties.action.enum[0] === "type").required,
+      ["action", "targetId", "value"],
     );
     assert.equal(
-      body.format.properties.actions.items.properties.answer.minLength,
-      1,
+      actionSchemas.find((schema) => schema.properties.action.enum[0] === "type").properties.value.maxLength,
+      500,
+    );
+    assert.deepEqual(
+      actionSchemas.find((schema) => schema.properties.action.enum[0] === "click").required,
+      ["action", "targetId"],
     );
     return new Response(
       `${JSON.stringify({
@@ -204,6 +214,381 @@ try {
     ),
   );
 
+  let navigationRepairAttempts = 0;
+  let navigationRepairPrompt = "";
+  const navigationRepairProgress = [];
+  globalThis.fetch = async (_url, request) => {
+    navigationRepairAttempts += 1;
+    const body = JSON.parse(request.body);
+    if (navigationRepairAttempts === 2) {
+      navigationRepairPrompt = getRequestPrompt(body);
+      return ollamaResponse({
+        action: "navigate",
+        url: "www.sample-shop.example",
+        answer: "Open the requested shop.",
+      });
+    }
+    return ollamaResponse({
+      action: "navigate",
+      answer: "Navigate to the requested shop.",
+    });
+  };
+  const repairedNavigation = await aiEngine.planBrowserAction(
+    "visit the sample shop, then find a travel mug",
+    {
+      page: {
+        url: "https://example.test/",
+        title: "Example",
+        text: "Example page",
+        elements: [],
+      },
+      onProgress: async (progress) => navigationRepairProgress.push(progress),
+    },
+  );
+  assert.equal(navigationRepairAttempts, 2);
+  assert.match(navigationRepairPrompt, /Validation error to correct/);
+  assert.match(navigationRepairPrompt, /Previous invalid response/);
+  assert.doesNotMatch(navigationRepairPrompt, /amazon/i);
+  assert.deepEqual(repairedNavigation.plan, {
+    type: "navigate",
+    url: "https://www.sample-shop.example/",
+    answer: "Open the requested shop.",
+  });
+  assert(
+    navigationRepairProgress.some(({ state }) => state === "planner_retry"),
+  );
+
+  const deterministicProgress = [];
+  globalThis.fetch = async () => {
+    throw new Error("An explicit navigation URL should not call Ollama.");
+  };
+  const explicitNavigation = await aiEngine.planBrowserAction(
+    "Go to https://docs.example.test/guide",
+    {
+      page: { url: "about:blank", elements: [] },
+      onProgress: async (progress) => deterministicProgress.push(progress),
+    },
+  );
+  assert.deepEqual(explicitNavigation.plan, {
+    type: "navigate",
+    url: "https://docs.example.test/guide",
+    answer: "Navigate to docs.example.test.",
+  });
+  assert(
+    deterministicProgress.some(
+      ({ state }) => state === "planner_deterministic",
+    ),
+  );
+
+  globalThis.fetch = async () => {
+    throw new Error("A completed search entry should not need another model call.");
+  };
+  const deterministicSearchSubmit = await aiEngine.planBrowserAction(
+    "go to the sample store website, buy a ceramic mug",
+    {
+      page: {
+        url: "https://sample-store.example/",
+        title: "Sample Store",
+        elements: [
+          { id: 0, kind: "input", label: "Search products" },
+          { id: 1, kind: "button", label: "Search" },
+        ],
+      },
+      completedActions: [
+        {
+          action: "type",
+          target: "Search products",
+          value: "ceramic mug",
+          url: "https://sample-store.example/",
+        },
+      ],
+      onProgress: async (progress) =>
+        deterministicProgress.push(progress),
+    },
+  );
+  assert.deepEqual(deterministicSearchSubmit.plan, {
+    type: "click",
+    targetId: 1,
+    answer: "Submit the search for ceramic mug.",
+  });
+
+  globalThis.fetch = async () =>
+    ollamaResponse({
+      action: "type",
+      targetId: 0,
+      value: "Please search for the ceramic mug on this website.",
+    });
+  const normalizedSearchText = await aiEngine.planBrowserAction(
+    "go to the sample store website, buy a ceramic mug",
+    {
+      page: {
+        url: "https://sample-store.example/",
+        title: "Sample Store",
+        elements: [
+          { id: 0, kind: "input", label: "Search products" },
+        ],
+      },
+    },
+  );
+  assert.equal(normalizedSearchText.plan.value, "ceramic mug");
+
+  let searchTaskPlannerCalls = 0;
+  const searchTaskExecutions = [];
+  let searchTaskPage = {
+    url: "https://sample-store.example/",
+    title: "Sample Store",
+    text: "Sample Store home page",
+    elements: [
+      { id: 0, kind: "input", label: "Search products" },
+      { id: 1, kind: "button", label: "Search" },
+    ],
+  };
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      return ollamaResponse(
+        completedTaskVerification(
+          "Results for ceramic mug",
+          "The requested search results are open.",
+        ),
+      );
+    }
+    searchTaskPlannerCalls += 1;
+    return ollamaResponse(
+      searchTaskPlannerCalls === 1
+        ? {
+            action: "type",
+            targetId: 0,
+            value: "ceramic mug with unrelated explanation",
+          }
+        : {
+            action: "answer",
+            answer: "The ceramic mug search results are visible.",
+          },
+    );
+  };
+  const searchTask = await aiEngine.runBrowserTask(
+    "go to the sample store website, buy a ceramic mug",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getCurrentPageUrl: () => searchTaskPage.url,
+      getPageSnapshot: async () => searchTaskPage,
+      executeAction: async ({ plan, target }) => {
+        searchTaskExecutions.push({ plan, target });
+        if (plan.type === "click") {
+          searchTaskPage = {
+            ...searchTaskPage,
+            url: "https://sample-store.example/search?q=ceramic+mug",
+            title: "Search results",
+            text: "Results for ceramic mug",
+            elements: [],
+          };
+        }
+        return {
+          success: true,
+          description:
+            plan.type === "type"
+              ? "Entered the search query."
+              : "Submitted the search.",
+        };
+      },
+    },
+  );
+  assert.equal(searchTask.success, true);
+  assert.equal(searchTaskPlannerCalls, 2);
+  assert.deepEqual(
+    searchTaskExecutions.map(({ plan }) => plan.type),
+    ["type", "click"],
+  );
+  assert.equal(searchTaskExecutions[0].plan.value, "ceramic mug");
+  assert.equal(searchTask.actions[0].value, "ceramic mug");
+
+  let textRepairAttempts = 0;
+  const textRepairProgress = [];
+  globalThis.fetch = async (_url, request) => {
+    textRepairAttempts += 1;
+    const body = JSON.parse(request.body);
+    if (textRepairAttempts === 2) {
+      assert.match(getRequestPrompt(body), /Validation error to correct/);
+      assert.match(getRequestPrompt(body), /Previous invalid response/);
+      assert.equal(body.messages[0].images, undefined);
+      return ollamaResponse({
+        action: "type",
+        targetId: 0,
+        value: "Call supplier tomorrow",
+        answer: "Enter the note.",
+      });
+    }
+    return ollamaResponse({
+      action: "type",
+      targetId: 0,
+      value: "x".repeat(501),
+      answer: "Enter the note.",
+    });
+  };
+  const repairedTextEntry = await aiEngine.planBrowserAction(
+    "Enter a short note in the comment field",
+    {
+      page: {
+        url: "https://www.amazon.com/",
+        title: "Amazon",
+        text: "Amazon home page",
+        elements: [
+          {
+            id: 0,
+            kind: "input",
+          label: "Comment",
+          placeholder: "Add a note",
+          },
+        ],
+      },
+      onProgress: async (progress) => textRepairProgress.push(progress),
+    },
+  );
+  assert.equal(textRepairAttempts, 2);
+  assert.deepEqual(repairedTextEntry.plan, {
+    type: "type",
+    targetId: 0,
+    value: "Call supplier tomorrow",
+    answer: "Enter the note.",
+  });
+  assert(textRepairProgress.some(({ state }) => state === "planner_retry"));
+
+  let invalidTextFallbackAttempts = 0;
+  const invalidTextFallbackProgress = [];
+  globalThis.fetch = async (_url, request) => {
+    invalidTextFallbackAttempts += 1;
+    return ollamaResponse({
+      action: "type",
+      targetId: 0,
+      value: " ".repeat(501),
+      answer: "Enter the requested product.",
+    });
+  };
+  const taskDerivedSearchFallback = await aiEngine.planBrowserAction(
+    "go to the sample store website, buy a ceramic mug",
+    {
+      page: {
+        url: "https://sample-store.example/",
+        title: "Sample Store",
+        text: "Sample Store home page",
+        elements: [
+          {
+            id: 0,
+            kind: "input",
+            label: "Search products",
+            placeholder: "",
+          },
+        ],
+      },
+      onProgress: async (progress) =>
+        invalidTextFallbackProgress.push(progress),
+    },
+  );
+  assert.equal(invalidTextFallbackAttempts, 0);
+  assert.deepEqual(taskDerivedSearchFallback.plan, {
+    type: "type",
+    targetId: 0,
+    value: "ceramic mug",
+    answer: "Search for ceramic mug in the visible search field.",
+  });
+  assert(
+    invalidTextFallbackProgress.some(
+      ({ message }) => /exact requested query/i.test(message || ""),
+    ),
+  );
+
+  const visualScreenshotDataUrl = "data:image/png;base64,iVBORw0KGgo=";
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    assert.deepEqual(body.messages[0].images, ["iVBORw0KGgo="]);
+    return ollamaResponse({
+      action: "answer",
+      answer: "The screenshot shows a product search page.",
+    });
+  };
+  const visualContextPlan = await aiEngine.planBrowserAction(
+    "What is shown on this page?",
+    {
+      page: {
+        url: "https://shop.example/",
+        text: "",
+        elements: [],
+      },
+      visionImageDataUrl: visualScreenshotDataUrl,
+    },
+  );
+  assert.equal(visualContextPlan.plan.type, "answer");
+
+  let unsupportedImageAttempts = 0;
+  const visualFallbackProgress = [];
+  globalThis.fetch = async (_url, request) => {
+    unsupportedImageAttempts += 1;
+    const body = JSON.parse(request.body);
+    if (unsupportedImageAttempts === 1) {
+      assert.deepEqual(body.messages[0].images, ["iVBORw0KGgo="]);
+      return new Response(
+        JSON.stringify({ error: "This model does not support images." }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    assert.equal(body.messages[0].images, undefined);
+    return ollamaResponse({
+      action: "answer",
+      answer: "The page text is available.",
+    });
+  };
+  const textOnlyVisionFallback = await aiEngine.planBrowserAction(
+    "Describe this page",
+    {
+      page: {
+        url: "https://shop.example/",
+        text: "Visible page text",
+        elements: [],
+      },
+      visionImageDataUrl: visualScreenshotDataUrl,
+      onProgress: async (progress) => visualFallbackProgress.push(progress),
+    },
+  );
+  assert.equal(unsupportedImageAttempts, 2);
+  assert.equal(textOnlyVisionFallback.plan.type, "answer");
+  assert(
+    visualFallbackProgress.some(
+      ({ message }) => /rejected screenshot input/i.test(message || ""),
+    ),
+  );
+
+  const taskScreenshotPage = {
+    url: "https://shop.example/",
+    title: "Shop",
+    text: "",
+    elements: [],
+    visionImageDataUrl: visualScreenshotDataUrl,
+  };
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    assert.deepEqual(body.messages[0].images, ["iVBORw0KGgo="]);
+    return ollamaResponse({
+      action: "chat",
+      answer: "I can read the page screenshot.",
+    });
+  };
+  const screenshotTaskResult = await aiEngine.runBrowserTask(
+    "hi",
+    {
+      getPageSnapshot: async () => taskScreenshotPage,
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      executeAction: async () => {
+        throw new Error("A chat response must not execute a browser action.");
+      },
+    },
+  );
+  assert.equal(screenshotTaskResult.success, true);
+  assert.equal(
+    Object.hasOwn(taskScreenshotPage, "visionImageDataUrl"),
+    false,
+  );
+
   let boundedPlannerPrompt = "";
   globalThis.fetch = async (_url, request) => {
     const body = JSON.parse(request.body);
@@ -213,7 +598,8 @@ try {
     ]);
     assert.equal(body.think, false);
     assert.equal(body.stream, false);
-    assert.equal(body.options.num_predict, 256);
+    assert.equal(body.options.num_predict, 160);
+    assert.equal(body.options.num_ctx, 4096);
     return new Response(
       `${JSON.stringify({
         response: JSON.stringify({
@@ -245,7 +631,7 @@ try {
   const promptControls = JSON.parse(
     boundedPlannerPrompt.match(/Page elements:\n([\s\S]*?)\n\nPage text:/)[1],
   );
-  assert.equal(promptControls.length, 48);
+  assert.equal(promptControls.length, 32);
   assert(boundedPlannerPrompt.length < 22000);
   assert.doesNotMatch(boundedPlannerPrompt, /secret-query/);
   assert(
@@ -300,7 +686,10 @@ try {
     "Open the Home link",
     {
       page: {
-        elements: [{ id: 0, kind: "link", label: "Home" }],
+        elements: [
+          { id: 0, kind: "link", label: "Home" },
+          { id: 1, kind: "link", label: "Orders" },
+        ],
       },
     },
   );
@@ -320,7 +709,7 @@ try {
       { status: 200, headers: { "Content-Type": "application/x-ndjson" } },
     );
   const uniqueControlPlan = await aiEngine.planBrowserAction(
-    "Search for iPhone 18",
+    "Enter the requested phrase in the visible text field",
     {
       page: {
         elements: [{ id: 0, kind: "input", label: "Search Amazon" }],
@@ -372,8 +761,52 @@ try {
     },
   );
   assert.equal(invalidReferenceCalls, 2);
-  assert.match(repairPrompt, /exact integer targetId values/);
+  assert.match(repairPrompt, /Available controls/);
   assert.equal(repairedReferencePlan.plan.targetId, 0);
+
+  const savedWarn = console.warn;
+  const savedLog = console.log;
+  const plannerWarnings = [];
+  console.warn = (...args) => plannerWarnings.push(args);
+  console.log = () => {};
+  let debugPlannerCalls = 0;
+  let debugRepairPrompt = "";
+  globalThis.fetch = async (_url, request) => {
+    debugPlannerCalls += 1;
+    if (debugPlannerCalls === 2) {
+      debugRepairPrompt = getRequestPrompt(JSON.parse(request.body));
+    }
+    return ollamaResponse(
+      debugPlannerCalls === 1
+        ? {
+            action: "click",
+            targetId: 7,
+            password: "local-only-secret",
+            card: "4111 1111 1111 1111",
+          }
+        : { action: "click", targetId: 0 },
+    );
+  };
+  try {
+    await aiEngine.planBrowserAction("Open the Home link", {
+      page: {
+        elements: [
+          { id: 0, kind: "link", label: "Home" },
+          { id: 1, kind: "link", label: "Orders" },
+        ],
+      },
+      debug: true,
+    });
+  } finally {
+    console.warn = savedWarn;
+    console.log = savedLog;
+  }
+  assert.equal(plannerWarnings.length, 1);
+  assert.equal(plannerWarnings[0][0], "[Browser Agent] Planner response rejected");
+  assert.doesNotMatch(plannerWarnings[0][1].responsePreview, /local-only-secret/);
+  assert.doesNotMatch(plannerWarnings[0][1].responsePreview, /4111 1111/);
+  assert(plannerWarnings[0][1].responsePreview.length <= 800);
+  assert.doesNotMatch(debugRepairPrompt, /local-only-secret|4111 1111/);
 
   let unsupportedActionCalls = 0;
   let unsupportedActionRepairPrompt = "";
@@ -398,14 +831,9 @@ try {
     return new Response(
       `${JSON.stringify({
         response: JSON.stringify({
-          actions: [
-            {
-              action: "type",
-              targetId: 0,
-              value: "iphone 18",
-              answer: "Enter the search query.",
-            },
-          ],
+          action: "click",
+          targetId: 0,
+          answer: "Open the Home link.",
         }),
         done: true,
       })}\n`,
@@ -413,23 +841,22 @@ try {
     );
   };
   const repairedUnsupportedActionPlan = await aiEngine.planBrowserAction(
-    "Search for iPhone 18",
+    "Open the Home link",
     {
       page: {
-        elements: [{ id: 0, kind: "input", label: "Search Amazon" }],
+        elements: [{ id: 0, kind: "link", label: "Home", href: "https://home.example/" }],
       },
       onProgress: async (progress) => unsupportedActionProgress.push(progress),
     },
   );
   assert.equal(unsupportedActionCalls, 2);
-  assert.match(unsupportedActionRepairPrompt, /unsupported action/i);
+  assert.match(unsupportedActionRepairPrompt, /Validation error to correct/i);
   assert.deepEqual(
     repairedUnsupportedActionPlan.plan,
     {
-      type: "type",
+      type: "click",
       targetId: 0,
-      value: "iphone 18",
-      answer: "Enter the search query.",
+      answer: "Open the Home link.",
     },
   );
   assert(
@@ -1422,7 +1849,7 @@ try {
     assert.equal(body.think, false);
     assert.equal(body.stream, false);
     assert.equal(
-      body.format.properties.actions.items.properties.action.enum.length,
+      body.format.properties.actions.items.oneOf.length,
       8,
     );
     remotePlannerRequests += 1;
@@ -1441,10 +1868,10 @@ try {
     return ollamaChatResponse(planResponse);
   };
   const remotePlan = await remoteAiEngine.planBrowserAction(
-    "Search for a private network endpoint",
+    "Enter the host name in the endpoint field",
     {
       page: {
-        elements: [{ id: 0, kind: "input", label: "Search" }],
+        elements: [{ id: 0, kind: "input", label: "Endpoint" }],
       },
     },
   );

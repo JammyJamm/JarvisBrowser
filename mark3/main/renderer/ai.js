@@ -248,6 +248,54 @@
     return task;
   }
 
+  function addTaskOcrEvidence(task, progress) {
+    task.card
+      .querySelectorAll(".agent-task-ocr-evidence")
+      .forEach((details) => {
+        details.open = false;
+      });
+
+    const details = document.createElement("details");
+    details.className = "agent-task-ocr-evidence";
+    details.open = true;
+
+    const summary = document.createElement("summary");
+    const lineCount = Number.isFinite(progress.lineCount)
+      ? ` · ${progress.lineCount} OCR lines`
+      : "";
+    summary.textContent = `OCR screenshot and recognized text${lineCount}`;
+    details.appendChild(summary);
+
+    const imageDataUrl =
+      typeof progress.screenshotDataUrl === "string" &&
+      /^data:image\/(?:jpeg|png);base64,/i.test(progress.screenshotDataUrl)
+        ? progress.screenshotDataUrl
+        : "";
+    if (imageDataUrl) {
+      const imageContainer = document.createElement("div");
+      imageContainer.className = "agent-task-ocr-image-container";
+      const image = document.createElement("img");
+      image.className = "agent-task-ocr-image";
+      image.src = imageDataUrl;
+      image.alt = "Screenshot used for local OCR";
+      image.loading = "lazy";
+      imageContainer.appendChild(image);
+      details.appendChild(imageContainer);
+    } else {
+      const unavailable = document.createElement("p");
+      unavailable.className = "agent-task-ocr-unavailable";
+      unavailable.textContent = "Screenshot preview is unavailable.";
+      details.appendChild(unavailable);
+    }
+
+    const text = document.createElement("pre");
+    text.className = "agent-task-ocr-text";
+    text.textContent = String(progress.text || "No readable text was detected.");
+    details.appendChild(text);
+    task.card.insertBefore(details, task.trace);
+    if (taskLog) taskLog.scrollTop = taskLog.scrollHeight;
+  }
+
   function updateTaskTrace(task, progress) {
     const stageNames = {
       ollama_runtime: "Ollama runtime",
@@ -382,8 +430,13 @@
         progress.planLength > 1
           ? `Plan ready (${progress.planLength} actions). Waiting to execute…`
           : "Plan ready. Waiting to execute the next step…";
-    } else if (progress.state === "planner_retry") {
+    } else if (
+      progress.state === "planner_retry" ||
+      progress.state === "planner_deterministic"
+    ) {
       addTaskStep(task, progress.message);
+    } else if (progress.state === "ocr_evidence") {
+      addTaskOcrEvidence(task, progress);
     } else if (progress.state === "working") {
       task.status.textContent = progress.message || "Working on the page…";
       updateArchitectureCondition(

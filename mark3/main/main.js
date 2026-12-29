@@ -47,6 +47,7 @@ const {
   PlaywrightMcpController,
   isSensitivePage,
   sanitizePageText,
+  shouldCaptureTaskVisualEvidence,
 } = require("./playwright-mcp-controller.js");
 
 let win;
@@ -1047,6 +1048,8 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
   let activeTab = {};
   let mcpSession = null;
   let ocrCache = null;
+  let ocrEvidenceCount = 0;
+  const maxOcrEvidenceCount = 5;
   const sendProgress = (progress) => {
     if (!event.sender.isDestroyed()) {
       event.sender.send("agent:task-progress", { taskId, ...progress });
@@ -1061,56 +1064,77 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
     );
     if (
       !targetedSnapshot &&
-      snapshot.text.length < 400 &&
       !activeTab.isPrivate &&
-      !isSensitivePage(snapshot)
+      !isSensitivePage(snapshot) &&
+      shouldCaptureTaskVisualEvidence(command, snapshot)
     ) {
-      if (ocrCache?.url !== snapshot.url) {
-        try {
-          sendProgress({
-            state: "ocr_running",
-            message: "Reading the visible page with local OCR.",
-          });
-          const ocrState = await getPageIntelService().runOcr(
-            activeWebContents,
-            activeTab,
-            { recapture: true },
-          );
-          const ocrText = sanitizePageText(
-            String(ocrState?.combinedText || ocrState?.ocrUniqueText || "")
-              .trim()
-              .slice(0, 6000),
-          );
-          if (
-            isSensitivePage({
-              url: snapshot.url,
-              text: ocrText,
-              hasSensitiveControl: snapshot.hasSensitiveControl,
-              hasSensitivePaymentControl: snapshot.hasSensitivePaymentControl,
-            })
-          ) {
-            ocrCache = { url: snapshot.url, text: "" };
-            sendProgress({
-              state: "ocr_skipped_sensitive",
-              message: "Local OCR detected a sensitive payment or credential page; its text was not sent to the task planner.",
-            });
-          } else {
-            ocrCache = { url: snapshot.url, text: ocrText };
-            sendProgress({
-              state: ocrText ? "ocr_used" : "ocr_no_text",
-              message: ocrText
-                ? "Local OCR text was added to the task context."
-                : "Local OCR found no additional readable text on this page.",
-            });
-          }
-        } catch (error) {
-          if (abortController.signal.aborted) throw makeAbortError();
+      try {
+        sendProgress({
+          state: "ocr_running",
+          message: "Capturing a page screenshot and reading it with local OCR.",
+        });
+        const ocrState = await getPageIntelService().captureTaskOcrEvidence(
+          activeWebContents,
+          { signal: abortController.signal },
+        );
+        const ocrText = sanitizePageText(
+          String(ocrState?.text || "")
+            .trim()
+            .slice(0, 6000),
+        );
+        if (
+          isSensitivePage({
+            url: snapshot.url,
+            text: ocrText,
+            hasSensitiveControl: snapshot.hasSensitiveControl,
+            hasSensitivePaymentControl: snapshot.hasSensitivePaymentControl,
+          })
+        ) {
           ocrCache = { url: snapshot.url, text: "" };
           sendProgress({
-            state: "ocr_unavailable",
-            message: `Local OCR fallback was unavailable: ${error.message}`,
+            state: "ocr_skipped_sensitive",
+            message: "Local OCR detected a sensitive payment or credential page; its text was not sent to the task planner.",
+          });
+        } else {
+          const screenshotDataUrl =
+            typeof ocrState?.screenshotDataUrl === "string" &&
+            ocrState.screenshotDataUrl.length <= 1_500_000
+              ? ocrState.screenshotDataUrl
+              : "";
+          ocrCache = {
+            url: snapshot.url,
+            text: ocrText,
+            visionImageDataUrl: screenshotDataUrl,
+          };
+          if (ocrEvidenceCount < maxOcrEvidenceCount) {
+            ocrEvidenceCount += 1;
+            sendProgress({
+              state: "ocr_evidence",
+              url: snapshot.url,
+              screenshotDataUrl,
+              text: ocrText.slice(0, 4000),
+              lineCount: ocrState?.lineCount || 0,
+              avgConfidence: ocrState?.avgConfidence || 0,
+            });
+          }
+          sendProgress({
+            state: ocrText ? "ocr_used" : "ocr_no_text",
+            message: ocrText
+              ? screenshotDataUrl
+                ? "Local OCR text was added to page context, and the screenshot was attached for local visual analysis."
+                : "Local OCR text was added to page context; screenshot preview was too large for task logs."
+              : screenshotDataUrl
+                ? "OCR found no readable text; the screenshot was attached for local visual analysis."
+                : "Local OCR found no additional readable text on this page.",
           });
         }
+      } catch (error) {
+        if (abortController.signal.aborted) throw makeAbortError();
+        ocrCache = { url: snapshot.url, text: "" };
+        sendProgress({
+          state: "ocr_unavailable",
+          message: `Local OCR fallback was unavailable: ${error.message}`,
+        });
       }
       if (ocrCache?.text) {
         snapshot.text = `${snapshot.text}\n\nLocal OCR:\n${ocrCache.text}`.slice(
@@ -1118,6 +1142,9 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
           14000,
         );
         snapshot.usedOcr = true;
+      }
+      if (ocrCache?.visionImageDataUrl) {
+        snapshot.visionImageDataUrl = ocrCache.visionImageDataUrl;
       }
     }
     return snapshot;

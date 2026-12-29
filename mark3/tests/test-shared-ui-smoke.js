@@ -258,6 +258,61 @@ async function runSmokeTest() {
     } else {
       await waitForUi();
     }
+    const themeSnapshot = () =>
+      page.evaluate(() => ({
+        theme: document.body.dataset.theme,
+        colorScheme: getComputedStyle(document.body).colorScheme,
+        sidebar: getComputedStyle(document.querySelector(".sidebar")).backgroundColor,
+        browserToolbar: getComputedStyle(
+          document.querySelector(".browser-toolbar"),
+        ).backgroundColor,
+        browserAgent: getComputedStyle(
+          document.getElementById("browserAssistantPanel"),
+        ).backgroundColor,
+      }));
+    assert.deepStrictEqual(await themeSnapshot(), {
+      theme: "dark",
+      colorScheme: "dark",
+      sidebar: "rgb(24, 24, 24)",
+      browserToolbar: "rgb(24, 24, 24)",
+      browserAgent: "rgb(24, 24, 24)",
+    });
+    await page.locator('[data-action="toggle-theme"]').click();
+    await page.waitForFunction(() => document.body.dataset.theme === "light");
+    assert.deepStrictEqual(await themeSnapshot(), {
+      theme: "light",
+      colorScheme: "light",
+      sidebar: "rgb(243, 243, 243)",
+      browserToolbar: "rgb(243, 243, 243)",
+      browserAgent: "rgb(255, 255, 255)",
+    });
+    assert.strictEqual(
+      await page.locator('[data-action="toggle-theme"]').getAttribute("aria-label"),
+      "Switch to dark theme",
+    );
+    await page.locator('[data-action="toggle-theme"]').click();
+    await page.waitForFunction(() => document.body.dataset.theme === "dark");
+    await page.click('.nav-link[data-page="food"]');
+    await page.waitForSelector("#foodPage:not([hidden])");
+    const foodOption = page.locator(".food-today-recipe-option").first();
+    assert.strictEqual(
+      await foodOption.evaluate((option) => getComputedStyle(option).backgroundColor),
+      "rgb(24, 24, 24)",
+    );
+    await page.locator('[data-action="toggle-theme"]').click();
+    await page.waitForFunction(() => document.body.dataset.theme === "light");
+    await page.waitForFunction(() =>
+      getComputedStyle(document.querySelector(".food-today-recipe-option")).backgroundColor
+        === "rgb(255, 255, 255)",
+    );
+    assert.strictEqual(
+      await foodOption.evaluate((option) => getComputedStyle(option).backgroundColor),
+      "rgb(255, 255, 255)",
+    );
+    await page.locator('[data-action="toggle-theme"]').click();
+    await page.waitForFunction(() => document.body.dataset.theme === "dark");
+    await page.click('.nav-link[data-page="browser"]');
+    await page.waitForSelector("#browserPage:not([hidden])");
     await page.waitForFunction(
       () =>
         document.getElementById("ollamaConnectionStatus")?.dataset.state ===

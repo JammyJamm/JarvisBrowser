@@ -548,6 +548,67 @@ class PageIntelligenceService {
     }
   }
 
+  async captureTaskOcrEvidence(webContents, { signal = null } = {}) {
+    const throwIfAborted = () => {
+      if (!signal?.aborted) return;
+      const error = new Error("Task OCR was cancelled.");
+      error.name = "AbortError";
+      throw error;
+    };
+    if (!webContents || webContents.isDestroyed()) {
+      throw new Error("No active browser tab available for task OCR.");
+    }
+    throwIfAborted();
+
+    const job = this.createJob("task-evidence");
+    const screenshotPath = path.join(this.tempDir, `${job.jobId}.jpg`);
+    let workerJobStarted = false;
+    const cancelWorker = () => {
+      if (!workerJobStarted) return;
+      this.worker?.postMessage({ type: "cancel", jobId: job.jobId });
+    };
+    signal?.addEventListener("abort", cancelWorker, { once: true });
+
+    try {
+      await fs.mkdir(this.tempDir, { recursive: true });
+      const image = await webContents.capturePage();
+      throwIfAborted();
+      const { width, height } = image.getSize();
+      if (!width || !height) {
+        throw new Error("The browser returned an empty OCR screenshot.");
+      }
+
+      const previewImage =
+        width > 1400 ? image.resize({ width: 1400 }) : image;
+      const imageBuffer = previewImage.toJPEG(72);
+      if (!imageBuffer.length) {
+        throw new Error("The browser returned an empty OCR screenshot.");
+      }
+
+      this.tempFiles.add(screenshotPath);
+      await fs.writeFile(screenshotPath, imageBuffer);
+      throwIfAborted();
+      workerJobStarted = true;
+      const ocr = await this.runWorkerTask(job.jobId, "ocr", {
+        imagePath: screenshotPath,
+        language: "eng",
+        cachePath: this.tessCacheDir,
+      });
+      throwIfAborted();
+
+      return {
+        screenshotDataUrl: `data:image/jpeg;base64,${imageBuffer.toString("base64")}`,
+        text: ocr.text || "",
+        lineCount: ocr.lineCount || 0,
+        avgConfidence: ocr.avgConfidence || 0,
+      };
+    } finally {
+      signal?.removeEventListener("abort", cancelWorker);
+      this.finishJob(job.jobId);
+      await this.deleteTempFile(screenshotPath);
+    }
+  }
+
   /**
    * Returns a renderer-safe snapshot without exposing local filesystem paths.
    */

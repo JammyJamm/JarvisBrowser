@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="vscode-theme.css" />
   </head>
 
-  <body>
+  <body data-theme="dark">
     <div class="app-shell">
       <aside class="sidebar">
         <a class="brand" href="#" data-page-link="dashboard" aria-label="Jarvis home">
@@ -71,7 +71,7 @@
             </div>
           </div>
           <div class="topbar-actions">
-            <button class="icon-button" type="button" data-action="toggle-theme" aria-label="Toggle color theme" title="Toggle color theme"><span class="feather-icon" data-feather="moon" aria-hidden="true"></span></button>
+            <button class="icon-button" type="button" data-action="toggle-theme" aria-label="Switch to light theme" title="Switch to light theme"><span class="feather-icon" data-feather="sun" aria-hidden="true"></span></button>
             <button class="assistant-shortcut" type="button" data-page="assistant"><span class="assistant-spark feather-icon" data-feather="zap" aria-hidden="true"></span><span>Browser Agent</span></button>
             <div class="window-controls" aria-label="Window controls">
               <button class="window-control" type="button" data-window-action="minimize" aria-label="Minimize" title="Minimize">
@@ -1021,7 +1021,7 @@
           Theme
           <select id="settingTheme" name="theme">
             <option value="light">Light</option>
-            <option value="dark">Dark</option>
+            <option value="dark" selected>Dark</option>
           </select>
         </label>
 

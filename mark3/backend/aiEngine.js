@@ -92,6 +92,7 @@ const OLLAMA_PS_ENDPOINT = new URL(
 const AI_MODEL =
   process.env.OLLAMA_MODEL || process.env.AI_MODEL || "qwen3.5:4b";
 const MAX_TOKENS = Number(process.env.AI_MAX_TOKENS || 256);
+const BROWSER_PLANNER_CONTEXT_TOKENS = 4096;
 const OLLAMA_KEEP_ALIVE = process.env.OLLAMA_KEEP_ALIVE || "10m";
 const OLLAMA_TIMEOUT_MS = Number(process.env.OLLAMA_TIMEOUT || 120000);
 if (!Number.isSafeInteger(OLLAMA_TIMEOUT_MS) || OLLAMA_TIMEOUT_MS < 1) {
@@ -118,32 +119,54 @@ const OLLAMA_SECRETS = [
     ? OLLAMA_AUTHORIZATION.slice("Basic ".length)
     : "",
 ].filter(Boolean);
+const browserActionSchemas = [
+  ["chat", ["answer"], ["answer"]],
+  ["answer", ["answer"], ["answer"]],
+  ["navigate", ["url"], ["url"]],
+  ["scroll", ["direction", "pixels"], ["direction", "pixels"]],
+  ["click", ["targetId"], ["targetId"]],
+  ["type", ["targetId", "value"], ["targetId", "value"]],
+  ["select", ["targetId", "value"], ["targetId", "value"]],
+  ["upload", ["targetId"], ["targetId"]],
+].map(([action, required, fields]) => {
+  const properties = {
+    action: { type: "string", enum: [action] },
+    answer: { type: "string", maxLength: 800 },
+  };
+  if (fields.includes("url")) {
+    properties.url = { type: "string", minLength: 1, maxLength: 2048 };
+  }
+  if (fields.includes("direction")) {
+    properties.direction = { type: "string", enum: ["up", "down"] };
+  }
+  if (fields.includes("pixels")) {
+    properties.pixels = { type: "integer", minimum: 100, maximum: 900 };
+  }
+  if (fields.includes("targetId")) {
+    properties.targetId = { type: "integer", minimum: 0 };
+  }
+  if (fields.includes("value")) {
+    properties.value = { type: "string", minLength: 1, maxLength: 500 };
+  }
+  return {
+    type: "object",
+    properties,
+    required: ["action", ...required],
+    additionalProperties: false,
+  };
+});
 const BROWSER_PLAN_FORMAT = {
   type: "object",
   properties: {
     actions: {
       type: "array",
       minItems: 1,
-      maxItems: 4,
-      items: {
-        type: "object",
-        properties: {
-          action: {
-            type: "string",
-            enum: ["chat", "answer", "navigate", "scroll", "click", "type", "select", "upload"],
-          },
-          answer: { type: "string", minLength: 1 },
-          url: { type: "string" },
-          direction: { type: "string", enum: ["up", "down"] },
-          pixels: { type: "integer", minimum: 100, maximum: 900 },
-          targetId: { type: "integer", minimum: 0 },
-          value: { type: "string" },
-        },
-        required: ["action", "answer"],
-      },
+      maxItems: 1,
+      items: { oneOf: browserActionSchemas },
     },
   },
   required: ["actions"],
+  additionalProperties: false,
 };
 const BROWSER_TASK_VERIFICATION_FORMAT = {
   type: "object",
@@ -268,6 +291,8 @@ async function requestOllamaPrompt(
     format = null,
     api = "generate",
     signal = null,
+    images = null,
+    numCtx = null,
   } = {},
 ) {
   const useChatApi = api === "chat";
@@ -289,13 +314,29 @@ async function requestOllamaPrompt(
           body: JSON.stringify({
             model: AI_MODEL,
             ...(useChatApi
-              ? { messages: [{ role: "user", content: prompt }] }
+              ? {
+                  messages: [
+                    {
+                      role: "user",
+                      content: prompt,
+                      ...(Array.isArray(images) && images.length
+                        ? { images }
+                        : {}),
+                    },
+                  ],
+                }
               : { prompt }),
             stream: !useChatApi,
             think: false,
             keep_alive: OLLAMA_KEEP_ALIVE,
             ...(format ? { format } : {}),
-            options: { temperature: 0, num_predict: maxTokens },
+            options: {
+              temperature: 0,
+              num_predict: maxTokens,
+              ...(Number.isSafeInteger(numCtx) && numCtx >= 1024
+                ? { num_ctx: numCtx }
+                : {}),
+            },
           }),
         },
       );
@@ -523,7 +564,55 @@ async function inspectOllamaRuntime(signal) {
   }
 }
 
-function validateBrowserPlan(rawPlan, elements) {
+function normalizeBrowserNavigationUrl(value, currentUrl = "") {
+  const rawUrl = String(value || "")
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/[),.!?]+$/g, "");
+  let url;
+  try {
+    if (/^\/\//.test(rawUrl)) {
+      url = new URL(`https:${rawUrl}`);
+    } else if (
+      /^(?:www\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}(?::\d+)?(?:[/?#][^\s]*)?$/i.test(
+        rawUrl,
+      )
+    ) {
+      url = new URL(`https://${rawUrl}`);
+    } else if (/^[/?#]/.test(rawUrl) && currentUrl) {
+      url = new URL(rawUrl, currentUrl);
+    } else {
+      url = new URL(rawUrl);
+    }
+  } catch {
+    throw new Error("Ollama proposed an invalid navigation URL.");
+  }
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password
+  ) {
+    throw new Error(
+      "Ollama can only propose HTTP or HTTPS navigation without credentials.",
+    );
+  }
+  return url.href;
+}
+
+function isSameHttpUrl(firstUrl, secondUrl) {
+  try {
+    const first = new URL(String(firstUrl || ""));
+    const second = new URL(String(secondUrl || ""));
+    return (
+      ["http:", "https:"].includes(first.protocol) &&
+      first.href === second.href
+    );
+  } catch {
+    return false;
+  }
+}
+
+function validateBrowserPlan(rawPlan, elements, currentUrl = "") {
   let response;
   try {
     response = JSON.parse(String(rawPlan || "").trim());
@@ -543,7 +632,7 @@ function validateBrowserPlan(rawPlan, elements) {
     throw new Error("Ollama must return between one and four browser actions.");
   }
   const actions = rawActions.map((action) =>
-    validateSingleBrowserAction(action, elements),
+    validateSingleBrowserAction(action, elements, currentUrl),
   );
   if (
     actions.some(({ type }) => ["answer", "chat"].includes(type)) &&
@@ -554,7 +643,7 @@ function validateBrowserPlan(rawPlan, elements) {
   return { plan: actions[0], actions };
 }
 
-function validateSingleBrowserAction(plan, elements) {
+function validateSingleBrowserAction(plan, elements, currentUrl = "") {
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
     throw new Error("Ollama returned an invalid browser action.");
   }
@@ -572,25 +661,11 @@ function validateSingleBrowserAction(plan, elements) {
         throw new Error("Ollama returned an empty browser-agent answer.");
       return { type: "answer", answer };
     case "navigate": {
-      let url;
-      try {
-        url = new URL(String(plan.url || "").trim());
-      } catch {
-        throw new Error("Ollama proposed an invalid navigation URL.");
-      }
-      if (
-        !["http:", "https:"].includes(url.protocol) ||
-        url.username ||
-        url.password
-      ) {
-        throw new Error(
-          "Ollama can only propose HTTP or HTTPS navigation without credentials.",
-        );
-      }
+      const url = normalizeBrowserNavigationUrl(plan.url, currentUrl);
       return {
         type: "navigate",
-        url: url.href,
-        answer: answer || `Navigate to ${url.href}?`,
+        url,
+        answer: answer || `Navigate to ${new URL(url).hostname}.`,
       };
     }
     case "scroll":
@@ -638,7 +713,9 @@ function validateSingleBrowserAction(plan, elements) {
       }
       if (
         plan.action === "type" &&
-        (typeof plan.value !== "string" || plan.value.length > 500)
+        (typeof plan.value !== "string" ||
+          !plan.value.trim() ||
+          plan.value.length > 500)
       ) {
         throw new Error("Ollama proposed text that is too long or invalid.");
       }
@@ -755,14 +832,256 @@ function compactPlannerHref(href) {
   }
 }
 
-function isPageControlReferenceError(error) {
-  return /invalid (?:page-control|dropdown) reference|referenced (?:a page control|a dropdown) that is not available/i.test(
+function isUnsupportedBrowserActionError(error) {
+  return /unsupported browser action/i.test(String(error?.message || ""));
+}
+
+function isInvalidNavigationUrlError(error) {
+  return /Ollama proposed an invalid navigation URL/i.test(
     String(error?.message || ""),
   );
 }
 
-function isUnsupportedBrowserActionError(error) {
-  return /unsupported browser action/i.test(String(error?.message || ""));
+function isInvalidTextEntryError(error) {
+  return /Ollama proposed text that is too long or invalid/i.test(
+    String(error?.message || ""),
+  );
+}
+
+function isUnsupportedImageInputError(error) {
+  return /(?:does not|doesn't|do not|not)\s+support(?:ed)?[^.\n]{0,60}images?|images?[^.\n]{0,60}(?:not supported|unsupported)/i.test(
+    String(error?.message || ""),
+  );
+}
+
+function getOllamaImageBase64(value) {
+  if (typeof value !== "string" || value.length > 1_500_000) return "";
+  const match = value.match(
+    /^data:image\/(?:jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$/i,
+  );
+  if (!match || !match[1] || match[1].length % 4 !== 0) return "";
+  return match[1];
+}
+
+function isSearchField(element) {
+  return (
+    ["input", "textarea"].includes(element?.kind) &&
+    /\bsearch|find\b/i.test(`${element.label || ""} ${element.placeholder || ""}`) &&
+    !/\b(password|passcode|otp|verification code|card number|credit card|debit card|cvv|cvc|security code|bank account|upi id)\b/i.test(
+      `${element.label || ""} ${element.placeholder || ""}`,
+    )
+  );
+}
+
+function deriveSearchQuery(command, page = {}) {
+  const input = String(command || "").trim();
+  const match =
+    input.match(/\bsearch\s+for\s+(.+)/i) ||
+    input.match(/\bsearch\b[\s\S]*?\bfor\s+(.+)/i) ||
+    input.match(/\b(?:buy|purchase|find|look\s+for|shop\s+for)\s+(.+)/i);
+  if (!match) return "";
+
+  let query = match[1].trim();
+  query = query
+    .replace(
+      /\s+(?:on|in|at|from)\s+(?:the\s+)?[a-z0-9][\w.-]*(?:\s+[a-z0-9][\w.-]*){0,3}\s+(?:website|site)\b.*$/i,
+      "",
+    )
+    .replace(/\s+(?:on|in|at|from)\s+(?:https?:\/\/|www\.)\S+.*$/i, "")
+    .replace(
+      /\s+(?:on|in|at|from)\s+(?:the\s+)?[a-z0-9][\w.-]*\.[a-z]{2,}(?:\/\S*)?\s*$/i,
+      "",
+    );
+
+  const host = (() => {
+    try {
+      return new URL(String(page.url || "")).hostname
+        .replace(/^www\./i, "")
+        .toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const siteNames = [
+    host,
+    host.split(".")[0],
+    String(page.title || "").trim().toLowerCase(),
+  ].filter(Boolean);
+  for (const siteName of siteNames) {
+    const escaped = siteName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    query = query.replace(
+      new RegExp(
+        `\\s+(?:on|in|at|from)\\s+(?:the\\s+)?${escaped}(?:\\s+(?:website|site))?\\s*$`,
+        "i",
+      ),
+      "",
+    );
+  }
+
+  query = query
+    .replace(/^(?:the|a|an)\s+/i, "")
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
+    .replace(/[.!?]+$/, "")
+    .trim();
+
+  return query.length > 0 && query.length <= 120 ? query : "";
+}
+
+function createSearchEntryFallback(command, elements, page = {}) {
+  const query = deriveSearchQuery(command, page);
+  if (!query) return null;
+
+  const searchFields = elements.filter(isSearchField);
+  if (searchFields.length !== 1) return null;
+
+  return validateSingleBrowserAction(
+    {
+      action: "type",
+      targetId: searchFields[0].id,
+      value: query,
+      answer: `Search for ${query} in the visible search field.`,
+    },
+    elements,
+  );
+}
+
+function createSearchSubmitFallback(context, elements) {
+  const lastAction = context.completedActions?.at?.(-1);
+  if (
+    lastAction?.action !== "type" ||
+    !isSearchField({ kind: "input", label: lastAction.target }) ||
+    !lastAction.value ||
+    lastAction.url !== context.page?.url
+  ) {
+    return null;
+  }
+
+  const isSearchSubmitButton = (element) =>
+    element.kind === "button" &&
+    /^(?:(?:search|find|go)(?:\s+(?:now|products?|items?))?|submit\s+(?:search|query))$/i.test(
+      String(element.label || "").trim(),
+    );
+  const submitButtons = elements.filter(isSearchSubmitButton);
+  const exactSearchButtons = submitButtons.filter(({ label }) =>
+    /^(?:search|find|go)$/i.test(String(label || "").trim()),
+  );
+  const matchingButtons =
+    exactSearchButtons.length === 1 ? exactSearchButtons : submitButtons;
+  if (matchingButtons.length !== 1) return null;
+
+  return validateSingleBrowserAction(
+    {
+      action: "click",
+      targetId: matchingButtons[0].id,
+      answer: `Submit the search for ${lastAction.value}.`,
+    },
+    elements,
+  );
+}
+
+function getExplicitNavigationUrl(command) {
+  if (!/\b(?:go|navigate|open|visit|browse)\b/i.test(String(command || ""))) {
+    return "";
+  }
+  return (
+    String(command).match(/\bhttps?:\/\/[^\s"'<>]+/i)?.[0] ||
+    String(command).match(/\bwww\.[a-z0-9.-]+\.[a-z]{2,}(?:\/[^\s"'<>]*)?/i)?.[0] ||
+    String(command).match(/\b[a-z0-9-]+(?:\.[a-z0-9-]+){1,}(?:\/[^\s"'<>]*)?/i)?.[0] ||
+    ""
+  );
+}
+
+function getRequestedDestination(command) {
+  const input = String(command || "");
+  const routeMatch = input.match(
+    /\b(?:go|navigate|open|visit|browse)\s+(?:to\s+)?(.+?)(?=,|\s+and\s+(?:buy|purchase|search|find|look|shop)\b|$)/i,
+  );
+  if (routeMatch) {
+    return routeMatch[1]
+      .replace(/\b(?:the|official|website|site)\b/gi, "")
+      .replace(/[^\w.-]+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+  const siteMatch = input.match(
+    /\b(?:on|in|at|from)\s+(?:the\s+)?([a-z0-9.-]+(?:\s+[a-z0-9.-]+){0,2})(?:\s+(?:website|site))?\s*$/i,
+  );
+  return siteMatch?.[1]
+    ?.replace(/\b(?:website|site)\b/gi, "")
+    .trim()
+    .toLowerCase() || "";
+}
+
+function isRequestedDestinationOpen(command, page = {}) {
+  const destination = getRequestedDestination(command);
+  if (!destination) return true;
+  const title = String(page.title || "").toLowerCase();
+  let hostname = "";
+  try {
+    hostname = new URL(String(page.url || "")).hostname
+      .replace(/^www\./i, "")
+      .toLowerCase();
+  } catch {
+    return false;
+  }
+  const normalizedDestination = destination.replace(/^www\./i, "");
+  const destinationKey = normalizedDestination.replace(/[-_.\s]/g, "");
+  const hostnameKey = hostname.split(".")[0].replace(/[-_.\s]/g, "");
+  const hostMatches =
+    hostname === normalizedDestination ||
+    hostname.startsWith(`${normalizedDestination}.`) ||
+    normalizedDestination.startsWith(`${hostname}.`) ||
+    hostnameKey === destinationKey;
+  return hostMatches || title.includes(destination);
+}
+
+function normalizeSearchAction(plan, command, page, elements) {
+  if (plan?.type !== "type" || !isRequestedDestinationOpen(command, page)) {
+    return plan;
+  }
+  const target = elements.find((element) => element.id === plan.targetId);
+  if (!isSearchField(target)) return plan;
+  const query = deriveSearchQuery(command, page);
+  return query
+    ? {
+        ...plan,
+        value: query,
+        answer: `Enter the requested search query in ${target.label || target.placeholder || "the search field"}.`,
+      }
+    : plan;
+}
+
+function logRejectedPlannerResponse(context, rawPlan, error, attempt) {
+  if (!context.debug) return;
+  const responsePreview = String(rawPlan || "")
+    .replace(
+      /("(?:password|passcode|otp|verification code|card number|cvv|cvc|security code|bank account|upi id)"\s*:\s*")[^"]*"/gi,
+      '$1[redacted]"',
+    )
+    .replace(/\b(?:\d[ -]?){13,19}\b/g, "[redacted card number]")
+    .slice(0, 800);
+  console.warn("[Browser Agent] Planner response rejected", {
+    step: context.step || null,
+    attempt,
+    reason: String(error?.message || error).slice(0, 240),
+    responsePreview,
+  });
+}
+
+function summarizePlannerResponse(rawPlan) {
+  const raw = String(rawPlan || "");
+  try {
+    const parsed = JSON.parse(raw);
+    const actions = Array.isArray(parsed?.actions) ? parsed.actions : [parsed];
+    return JSON.stringify(
+      actions.slice(0, 4).map((action) => ({
+        action: String(action?.action || "").slice(0, 24),
+        fields: Object.keys(action || {}).slice(0, 12),
+      })),
+    );
+  } catch {
+    return `Non-JSON response (${raw.length} characters).`;
+  }
 }
 
 async function planBrowserAction(command, context = {}) {
@@ -781,37 +1100,126 @@ async function planBrowserAction(command, context = {}) {
       href: String(element?.href || "").slice(0, 2048),
       placeholder: String(element?.placeholder || "").slice(0, 120),
     }));
+  const reportDeterministicAction = async (plan, message) => {
+    if (typeof context.onProgress === "function") {
+      await context.onProgress({
+        step: context.step,
+        state: "planner_deterministic",
+        message,
+      });
+    }
+    return { plan, actions: [plan], model: AI_MODEL };
+  };
 
-  const pageText = String(context.page?.text || "")
+  const searchSubmitFallback = createSearchSubmitFallback(context, elements);
+  if (searchSubmitFallback) {
+    return reportDeterministicAction(
+      searchSubmitFallback,
+      "Submitting the visible search control after entering the requested query; no additional model call was needed.",
+    );
+  }
+
+  const explicitNavigationUrl = getExplicitNavigationUrl(input);
+  if (explicitNavigationUrl) {
+    const navigationPlan = validateSingleBrowserAction(
+      { action: "navigate", url: explicitNavigationUrl },
+      elements,
+      context.page?.url,
+    );
+    if (navigationPlan.url !== context.page?.url) {
+      return reportDeterministicAction(
+        navigationPlan,
+        "Using the explicit URL from the request; no planner call was needed.",
+      );
+    }
+  }
+
+  const directSearchFallback = createSearchEntryFallback(
+    input,
+    elements,
+    context.page,
+  );
+  if (
+    directSearchFallback &&
+    /\b(?:search|buy|purchase|find|look\s+for|shop\s+for)\b/i.test(input) &&
+    isRequestedDestinationOpen(input, context.page) &&
+    !(context.completedActions || []).some(
+      (action) => action?.action === "type",
+    )
+  ) {
+    return reportDeterministicAction(
+      directSearchFallback,
+      "Using the exact requested query in the unique visible search field; no planner call was needed.",
+    );
+  }
+
+  const rawPageText = String(context.page?.text || "");
+  const ocrSeparator = "\n\nLocal OCR:\n";
+  const ocrSeparatorIndex = rawPageText.lastIndexOf(ocrSeparator);
+  const domPageText =
+    ocrSeparatorIndex >= 0
+      ? rawPageText.slice(0, ocrSeparatorIndex)
+      : rawPageText;
+  const ocrPageText =
+    ocrSeparatorIndex >= 0
+      ? rawPageText.slice(ocrSeparatorIndex + ocrSeparator.length)
+      : "";
+  const pageText = (
+    ocrPageText
+      ? `DOM: ${domPageText.slice(0, 480)}\nOCR: ${ocrPageText.slice(0, 320)}`
+      : domPageText
+  )
     .replace(/\s*\[ref=e\d+\]/gi, "")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 1200);
-  const plannerElements = elements.slice(0, 48).map(
-    ({ id, kind, label, href, placeholder }) => {
+    .slice(0, 800);
+  const taskTerms = Array.from(
+    new Set((input.toLowerCase().match(/[a-z0-9]{3,}/g) || []).slice(0, 20)),
+  );
+  const plannerElements = elements
+    .map(({ id, kind, label, href, placeholder }) => {
       const compactHref = kind === "link" ? compactPlannerHref(href) : "";
-      return {
+      const control = {
         id,
         kind,
         ...(label ? { label: label.slice(0, 64) } : {}),
         ...(compactHref ? { href: compactHref } : {}),
         ...(placeholder ? { placeholder: placeholder.slice(0, 64) } : {}),
       };
-    },
-  );
+      const searchableText = `${control.label || ""} ${control.placeholder || ""} ${control.href || ""}`.toLowerCase();
+      const relevance =
+        (["input", "textarea", "select"].includes(kind) ? 3 : 0) +
+        (kind === "button" ? 2 : 0) +
+        taskTerms.reduce(
+          (score, term) => score + (searchableText.includes(term) ? 1 : 0),
+          0,
+        ) +
+        (/\b(search|find|go|submit)\b/i.test(searchableText) &&
+        /\b(search|find|buy|purchase|shop)\b/i.test(input)
+          ? 2
+          : 0);
+      return { control, relevance };
+    })
+    .sort(
+      (first, second) =>
+        second.relevance - first.relevance ||
+        first.control.id - second.control.id,
+    )
+    .slice(0, 32)
+    .map(({ control }) => control);
   const recentConversation = (
     Array.isArray(context.conversationHistory)
       ? context.conversationHistory
       : []
   )
     .slice(-2)
-    .map((turn) => `${turn.role}: ${String(turn.content || "").slice(0, 250)}`)
+    .map((turn) => `${turn.role}: ${String(turn.content || "").slice(0, 160)}`)
     .join("\n");
 
   const prompt = `You are Jarvis, an autonomous browser task runner using validated Playwright MCP actions.
 
-Plan a browser request as 1–4 ordered actions. Return only actions supported by the current snapshot.
-Actions: chat (greeting or ordinary conversation with no browser goal), answer (respond using the observed page), navigate (HTTP/S URL), scroll (up/down, 100–900 px), click, type, select, upload. Include a non-empty answer string describing every action.
+Choose exactly one next action supported by the current snapshot. The application will observe the page again after it executes.
+Actions: chat (greeting or ordinary conversation with no browser goal), answer (respond using the observed page), navigate (HTTP/HTTPS URL or valid hostname), scroll (up/down, 100–900 px), click, type (literal value, 1–500 characters), select, upload. Include only fields required by the chosen action; do not add explanations to field values. Chat and answer require a concise answer.
 Use only visible listed controls and their exact integer targetId values, never use Playwright refs. For greetings or ordinary conversation unrelated to the page, choose one chat action. If no suitable control is listed for a browser request, return one answer action. Include only fields required by the chosen action.
 
 Safety and execution:
@@ -820,14 +1228,18 @@ Safety and execution:
 - Never invent upload paths; the app obtains user-selected files and approval.
 - Never execute final payment, order submission, or purchase confirmation; the app requires explicit approval.
 - Do not claim success before execution and verification.
-- Combine actions only when all targets are already visible and later actions need no new observation. End the batch after navigation, search submission, opening a modal, or any action requiring page re-observation.
-- For search, type the query and click a listed search button only when both controls are present.
+- Do not repeat an action already listed as completed. If the task is already on its requested destination, choose the next task action rather than navigating there again.
+- Use the user's exact requested search query in a search field. After a successful search-field entry, the application may submit one unique visible Search/Find/Go button.
+- Stop after navigation, opening a modal, or any action requiring page re-observation.
 - Do not repeat completed actions. Ordinary shopping/navigation actions may continue without pausing for approval.
 
 Return exactly one JSON object matching the supplied schema. Chat and answer must each be the only action.
 
 Current URL:
 ${compactPlannerHref(context.page?.url || "")}
+
+Current page title:
+${String(context.page?.title || "").slice(0, 120)}
 
 Recent conversation:
 ${recentConversation || "(none)"}
@@ -836,10 +1248,14 @@ Previously completed actions:
 ${JSON.stringify(
   (Array.isArray(context.completedActions) ? context.completedActions : [])
     .slice(-4)
-    .map(({ action, target, result }) => ({
+    .map(({ action, target, result, url, value }) => ({
       action: String(action || "").slice(0, 20),
       target: String(target || "").slice(0, 60),
       result: String(result || "").slice(0, 90),
+      ...(url ? { url: compactPlannerHref(url) } : {}),
+      ...(action === "type" && /\b(search|find)\b/i.test(String(target || "")) && value
+        ? { value: String(value).slice(0, 120) }
+        : {}),
     })),
 )}
 
@@ -852,23 +1268,34 @@ ${JSON.stringify(plannerElements)}
 Page text:
 ${pageText}
 
+Visual context:
+${context.visionImageDataUrl ? "A screenshot image may be attached. Use it to read visible on-screen text and understand the page when the text snapshot or local OCR is incomplete. Do not infer hidden content." : "(no screenshot image attached)"}
+
 User request:
 ${input}
 
 JSON:`;
 
-  const requestPlan = async (promptText, attempt) =>
+  const visionImage = getOllamaImageBase64(context.visionImageDataUrl);
+  let useVisionImage = Boolean(visionImage);
+  const requestPlan = async (
+    promptText,
+    attempt,
+    includeImage = useVisionImage,
+  ) =>
     measureExecutionStage(
       "llm_generation",
       context.step,
       context.onProgress,
       () =>
         requestOllamaPrompt(promptText, {
-          maxTokens: 256,
+          maxTokens: 160,
           debug: context.debug,
           api: "chat",
           format: BROWSER_PLAN_FORMAT,
           signal: context.signal,
+          numCtx: BROWSER_PLANNER_CONTEXT_TOKENS,
+          images: includeImage && visionImage ? [visionImage] : null,
           onMetrics: async (metrics) => {
             if (typeof context.onProgress === "function") {
               await context.onProgress({
@@ -885,49 +1312,191 @@ JSON:`;
         }),
       { attempt },
     );
+  const requestPlanWithVisionFallback = async (promptText, attempt) => {
+    try {
+      return {
+        rawPlan: await requestPlan(promptText, attempt),
+        attempt,
+      };
+    } catch (error) {
+      if (!useVisionImage || !isUnsupportedImageInputError(error)) throw error;
+      useVisionImage = false;
+      if (typeof context.onProgress === "function") {
+        await context.onProgress({
+          step: context.step,
+          state: "planner_retry",
+          message:
+            "The configured Ollama model rejected screenshot input; retrying with page text only.",
+        });
+      }
+      const textOnlyAttempt = attempt + 1;
+      return {
+        rawPlan: await requestPlan(promptText, textOnlyAttempt, false),
+        attempt: textOnlyAttempt,
+      };
+    }
+  };
   const validatePlan = (rawPlan, attempt) =>
     measureExecutionStage(
       "plan_validation",
       context.step,
       context.onProgress,
-      () => validateBrowserPlan(rawPlan, elements),
+      async () =>
+        normalizeValidatedPlan(
+          validateBrowserPlan(rawPlan, elements, context.page?.url),
+          attempt,
+          rawPlan,
+        ),
       { attempt },
     );
+  const searchFallback = () =>
+    isRequestedDestinationOpen(input, context.page)
+      ? createSearchEntryFallback(input, elements, context.page)
+      : null;
+  const returnSearchFallback = async (fallbackPlan, message) => {
+    if (typeof context.onProgress === "function") {
+      await context.onProgress({
+        step: context.step,
+        state: "planner_deterministic",
+        message,
+      });
+    }
+    return {
+      plan: fallbackPlan,
+      actions: [fallbackPlan],
+      model: AI_MODEL,
+    };
+  };
+  const normalizeValidatedPlan = async (validated, attempt, rawPlan) => {
+    validated.actions = validated.actions.map((plan) =>
+      normalizeSearchAction(plan, input, context.page, elements),
+    );
+    validated.plan = validated.actions[0];
+    const previousAction = context.completedActions?.at?.(-1);
+    if (
+      validated.plan?.type === "type" &&
+      previousAction?.action === "type" &&
+      previousAction.target ===
+        elements.find((element) => element.id === validated.plan.targetId)?.label &&
+      previousAction.url === context.page?.url &&
+      previousAction.value === validated.plan.value
+    ) {
+      throw new Error(
+        "That exact value was already entered in the same field on this page; choose a different next action.",
+      );
+    }
+    if (
+      validated.plan?.type === "navigate" &&
+      context.page?.url &&
+      isSameHttpUrl(context.page.url, validated.plan.url)
+    ) {
+      const fallbackPlan = searchFallback();
+      if (fallbackPlan) {
+        return returnSearchFallback(
+          fallbackPlan,
+          "The requested destination is already open; continuing with its visible search field without another model call.",
+        );
+      }
+      const navigationOnly =
+        /\b(?:go|navigate|open|visit|browse)\b/i.test(input) &&
+        !/\b(?:buy|purchase|search|find|look\s+for|shop\s+for)\b/i.test(input);
+      if (navigationOnly) {
+        return {
+          plan: {
+            type: "chat",
+            answer: `The requested destination is already open at ${new URL(context.page.url).hostname}.`,
+          },
+          actions: [
+            {
+              type: "chat",
+              answer: `The requested destination is already open at ${new URL(context.page.url).hostname}.`,
+            },
+          ],
+          model: AI_MODEL,
+        };
+      }
+      const duplicateError = new Error(
+        "The requested destination is already open; choose the next task action instead of repeating navigation.",
+      );
+      logRejectedPlannerResponse(context, rawPlan, duplicateError, attempt);
+      throw duplicateError;
+    }
+    return validated;
+  };
 
   try {
-    let rawPlan = await requestPlan(prompt, 1);
+    let { rawPlan, attempt: activeAttempt } =
+      await requestPlanWithVisionFallback(prompt, 1);
     let validated;
     try {
-      validated = await validatePlan(rawPlan, 1);
+      validated = await validatePlan(rawPlan, activeAttempt);
     } catch (error) {
-      const invalidReference = isPageControlReferenceError(error);
-      if (!invalidReference && !isUnsupportedBrowserActionError(error)) {
-        throw error;
+      logRejectedPlannerResponse(context, rawPlan, error, activeAttempt);
+      const fallbackPlan = searchFallback();
+      if (
+        fallbackPlan &&
+        (isInvalidTextEntryError(error) ||
+          isUnsupportedBrowserActionError(error) ||
+          isInvalidNavigationUrlError(error) ||
+          /requested destination is already open/i.test(
+            String(error?.message || ""),
+          ) ||
+          /invalid browser-action plan|invalid browser action|invalid page-control reference/i.test(
+            String(error?.message || ""),
+          ))
+      ) {
+        return await returnSearchFallback(
+          fallbackPlan,
+          "The model response was invalid; using the exact requested query in the unique visible search field.",
+        );
       }
       if (typeof context.onProgress === "function") {
         await context.onProgress({
           step: context.step,
           state: "planner_retry",
-          message: invalidReference
-            ? "Planner selected an invalid page-control reference; retrying with the current controls."
-            : "Planner returned an unsupported action; retrying with the supported action schema.",
+          message: `Planner validation failed: ${String(error.message || error).slice(0, 180)}. Retrying once with a compact correction prompt and no screenshot.`,
         });
       }
-      const controls = plannerElements.map(({ id, kind, label, placeholder }) => ({
+      const controls = plannerElements.map(
+        ({ id, kind, label, placeholder }) => ({
           targetId: id,
           kind,
           label,
           placeholder,
-        }));
-      const repairInstructions = invalidReference
-        ? `Your previous response referenced a control incorrectly. ${error.message}\n` +
-          `Use only one of these exact integer targetId values for every action: ${JSON.stringify(controls)}. ` +
-          "Return an answer instead if none of these controls is suitable."
-        : `Your previous response used an unsupported action. ${error.message}\n` +
-          "Use only these exact action values: chat, answer, navigate, scroll, click, type, select, upload. " +
-          "Use the required fields and shape shown in the JSON schema.";
-      rawPlan = await requestPlan(`${prompt}\n\n${repairInstructions}`, 2);
-      validated = await validatePlan(rawPlan, 2);
+        }),
+      );
+      const repairPrompt = [
+        "Return exactly one JSON object with one valid next action. Use the supplied action-specific schema.",
+        `Validation error to correct: ${String(error.message || error).slice(0, 240)}`,
+        `Previous invalid response summary: ${summarizePlannerResponse(rawPlan)}`,
+        `Current URL: ${compactPlannerHref(context.page?.url || "")}`,
+        `Task: ${input}`,
+        `Available controls: ${JSON.stringify(controls)}`,
+        "For navigation, put a valid HTTP/HTTPS URL or hostname in url. For type, use only the literal requested field value. Do not repeat completed actions.",
+      ].join("\n");
+      activeAttempt += 1;
+      rawPlan = await requestPlan(repairPrompt, activeAttempt, false);
+      try {
+        validated = await validatePlan(rawPlan, activeAttempt);
+      } catch (retryError) {
+        logRejectedPlannerResponse(context, rawPlan, retryError, activeAttempt);
+        const retryFallbackPlan = searchFallback();
+        if (
+          retryFallbackPlan &&
+          !/exact value was already entered/i.test(
+            String(retryError?.message || ""),
+          )
+        ) {
+          return await returnSearchFallback(
+            retryFallbackPlan,
+            "The correction response was still invalid; using the exact requested query in the unique visible search field.",
+          );
+        }
+        throw new Error(
+          `Ollama returned an invalid browser action after one targeted correction: ${String(retryError.message || retryError).slice(0, 240)}`,
+          { cause: retryError },
+        );
+      }
     }
 
     return {
@@ -1665,6 +2234,8 @@ async function runBrowserTask(
       "PLANNING",
       "Planning the next steps from the current page.",
     );
+    const visionImageDataUrl = String(page.visionImageDataUrl || "");
+    delete page.visionImageDataUrl;
     const plannerResult = await measureExecutionStage(
       "planner",
       progressStep + 1,
@@ -1672,6 +2243,7 @@ async function runBrowserTask(
       () =>
         planBrowserAction(input, {
           page,
+          visionImageDataUrl,
           conversationHistory,
           completedActions: executedActions,
           verificationGuidance: planningGuidance,
@@ -2148,6 +2720,9 @@ async function runBrowserTask(
             target: currentTarget?.label || currentTarget?.placeholder || null,
             url: currentPage.url,
             result: execution.description || execution.message || "Action executed.",
+            ...(plan.type === "type" && isSearchField(currentTarget)
+              ? { value: plan.value }
+              : {}),
           });
 
           if (typeof onStream === "function") {

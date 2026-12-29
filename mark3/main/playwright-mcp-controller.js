@@ -199,6 +199,24 @@ function isSensitivePage(snapshot) {
   );
 }
 
+function shouldCaptureTaskVisualEvidence(command, snapshot) {
+  const task = String(command || "");
+  if (
+    /\b(?:screenshot|visual|image|photo|picture|chart|graph|diagram|on[- ]screen|what(?:'s| is) visible|what do you see|read the text in)\b/i.test(
+      task,
+    )
+  ) {
+    return true;
+  }
+  const textLength = String(snapshot?.text || "")
+    .replace(/\s+/g, " ")
+    .trim().length;
+  const elementCount = Array.isArray(snapshot?.elements)
+    ? snapshot.elements.length
+    : 0;
+  return textLength < 120 && elementCount === 0;
+}
+
 function sanitizePageText(value) {
   return String(value || "")
     .replace(
@@ -1186,4 +1204,5 @@ module.exports = {
   parsePlaywrightSnapshot,
   readCdpEndpoint,
   sanitizePageText,
+  shouldCaptureTaskVisualEvidence,
 };

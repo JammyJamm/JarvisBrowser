@@ -466,10 +466,74 @@ async function runTests() {
         assert.match(freshState.combinedText, /Fresh DOM content/);
         assert.match(freshState.combinedText, /Fresh OCR content/);
         assert.doesNotMatch(freshState.combinedText, /Stale DOM content/);
+
+        const previousLatestState = freshOcrService.latestState;
+        const taskScreenshot = Buffer.from("task screenshot");
+        let taskScreenshotPath = "";
+        freshOcrService.runWorkerTask = async (_jobId, type, payload) => {
+          assert.strictEqual(type, "ocr");
+          assert.strictEqual(payload.language, "eng");
+          taskScreenshotPath = payload.imagePath;
+          assert.deepStrictEqual(await fs.readFile(payload.imagePath), taskScreenshot);
+          return {
+            text: "Visible product search",
+            lineCount: 1,
+            avgConfidence: 96,
+          };
+        };
+        const taskEvidence = await freshOcrService.captureTaskOcrEvidence({
+          isDestroyed: () => false,
+          capturePage: async () => ({
+            getSize: () => ({ width: 1920, height: 1080 }),
+            resize: ({ width }) => {
+              assert.strictEqual(width, 1400);
+              return {
+                toJPEG: (quality) => {
+                  assert.strictEqual(quality, 72);
+                  return taskScreenshot;
+                },
+              };
+            },
+          }),
+        });
+        assert.strictEqual(
+          taskEvidence.screenshotDataUrl,
+          `data:image/jpeg;base64,${taskScreenshot.toString("base64")}`,
+        );
+        assert.strictEqual(taskEvidence.text, "Visible product search");
+        assert.strictEqual(taskEvidence.lineCount, 1);
+        assert.strictEqual(taskEvidence.avgConfidence, 96);
+        assert.strictEqual(freshOcrService.latestState, previousLatestState);
+        await assert.rejects(fs.access(taskScreenshotPath));
       } finally {
         await freshOcrService.dispose();
       }
       console.log("  PASSED current-page OCR recapture and fresh DOM merge");
+
+      const taskEvidenceService = new PageIntelligenceService();
+      try {
+        const viewport = page.viewportSize();
+        const taskEvidence = await taskEvidenceService.captureTaskOcrEvidence({
+          isDestroyed: () => page.isClosed(),
+          capturePage: async () => {
+            const jpeg = await page.screenshot({ type: "jpeg", quality: 72 });
+            return {
+              getSize: () => viewport,
+              toJPEG: () => jpeg,
+            };
+          },
+        });
+        assert.match(
+          taskEvidence.screenshotDataUrl,
+          /^data:image\/jpeg;base64,/,
+        );
+        assert.match(taskEvidence.text, /Report Overview/i);
+        assert(taskEvidence.lineCount > 0);
+        assert.strictEqual(taskEvidenceService.latestState, null);
+      } finally {
+        await taskEvidenceService.dispose();
+      }
+      console.log("  PASSED viewport screenshot OCR evidence for browser task logs");
 
       // CDP Full-Page Capture
       const cdpShotPath = path.join(tempRoot, "cdp-full.png");

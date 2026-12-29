@@ -44,6 +44,18 @@ async function runTests() {
   console.log("  PASSED search-engines & URL safety");
 
   // 2. Settings + SecureStorage separation
+  const defaultThemeSettings = new SettingsManager({
+    storage: createMemoryStorageAdapter(),
+  });
+  assert.strictEqual(await defaultThemeSettings.get("theme"), "dark");
+
+  const legacyLightThemeStorage = createMemoryStorageAdapter();
+  await legacyLightThemeStorage.set("jarvis.dashboard.theme", "light");
+  const legacyLightThemeSettings = new SettingsManager({
+    storage: legacyLightThemeStorage,
+  });
+  assert.strictEqual(await legacyLightThemeSettings.get("theme"), "light");
+
   const regularStorage = createMemoryStorageAdapter();
   const secureStorage = createMemoryStorageAdapter();
   const settings = new SettingsManager({ storage: regularStorage, secureStorage });
