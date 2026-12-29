@@ -80,11 +80,7 @@ let browser;
 let page;
 let scrapeInProgress = false;
 let scrapeTimer;
-let inactivityPopupTimer;
-let inactivityPopupCheckInProgress = false;
-let inactivityPopupWasActive = false;
-let inactivityPopupOcrWorker;
-let lastInactivityPopupOcrAt = 0;
+let pageOcrWorker;
 const TARGET_IFRAME_URL =
   "https://5ixuqg75.nijsdyfigq.link/frontend/evo/r3/#category=blackjack";
 const TARGET_FRAME_KEYWORDS = [
@@ -268,8 +264,8 @@ async function clickRoundHistoryPlayButton() {
 
 async function recognizePageScreenshot(frame) {
   try {
-    if (!inactivityPopupOcrWorker) {
-      inactivityPopupOcrWorker = await createWorker("eng");
+    if (!pageOcrWorker) {
+      pageOcrWorker = await createWorker("eng");
     }
 
     const screenshot = frame
@@ -278,7 +274,7 @@ async function recognizePageScreenshot(frame) {
           timeout: 15000,
         })
       : await page.screenshot({ scale: "css", timeout: 15000 });
-    const { data } = await inactivityPopupOcrWorker.recognize(
+    const { data } = await pageOcrWorker.recognize(
       screenshot,
       {},
       { blocks: true },
@@ -293,15 +289,6 @@ async function recognizePageScreenshot(frame) {
     console.warn("⚠️ Page screenshot OCR failed:", error.message);
     return null;
   }
-}
-
-async function detectInactivityPopupWithOcr() {
-  if (Date.now() - lastInactivityPopupOcrAt < 3000) return false;
-  lastInactivityPopupOcrAt = Date.now();
-  const ocrResult = await recognizePageScreenshot();
-  return /\bSESSION\s+EXPIRED\b/i.test(
-    (ocrResult?.text || "").replace(/\s+/g, " "),
-  );
 }
 
 async function clickBaccaratSicBoCategoryWithOcr(frame) {
@@ -497,60 +484,6 @@ async function clickBaccaratSicBoCategory() {
   return false;
 }
 
-async function checkInactivityPopup() {
-  if (!page || page.isClosed() || inactivityPopupCheckInProgress) return false;
-
-  inactivityPopupCheckInProgress = true;
-  try {
-    let popupActive = false;
-    for (const frame of page.frames()) {
-      try {
-        const popup = frame.locator(
-          '[data-role="popup"][data-popup-id="inactivity"]',
-        );
-        if ((await popup.count()) > 0 && (await popup.first().isVisible())) {
-          popupActive = true;
-          break;
-        }
-      } catch {
-        // Frames may detach while the page is navigating.
-      }
-    }
-    if (!popupActive) {
-      popupActive = await detectInactivityPopupWithOcr();
-      if (popupActive) {
-        console.warn("🔎 OCR detected the SESSION EXPIRED popup");
-      }
-    }
-
-    if (!popupActive) {
-      inactivityPopupWasActive = false;
-      return false;
-    }
-    if (inactivityPopupWasActive) return true;
-
-    inactivityPopupWasActive = true;
-    console.warn("⚠️ Inactivity popup detected; refreshing page");
-    await page.reload({ timeout: 60000, waitUntil: "domcontentloaded" });
-    console.log("🔁 Page refreshed after inactivity popup");
-    await clickBaccaratSicBoCategory();
-    return true;
-  } catch (error) {
-    inactivityPopupWasActive = false;
-    console.error("❌ Failed to refresh after inactivity popup:", error);
-    return false;
-  } finally {
-    inactivityPopupCheckInProgress = false;
-  }
-}
-
-function startInactivityPopupMonitor() {
-  if (inactivityPopupTimer) return;
-  inactivityPopupTimer = setInterval(() => {
-    void checkInactivityPopup();
-  }, 1000);
-}
-
 async function requestRoundHistory() {
   if (scrapeInProgress) {
     console.warn("⚠️ Previous /round-history request is still running");
@@ -603,8 +536,6 @@ function startAutomaticScraping() {
         console.log("🔁 Page refreshed; SVG round tracking reset");
       }
     });
-    startInactivityPopupMonitor();
-
     const loginUrl = "https://1-x-bet-india.com/en/user/login";
     let lastError;
 

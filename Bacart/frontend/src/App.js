@@ -660,8 +660,6 @@ export default function App() {
 
   useEffect(() => {
     void loadData();
-    const interval = setInterval(loadData, 15000);
-    return () => clearInterval(interval);
   }, [loadData]);
 
   const coordinateHistory =

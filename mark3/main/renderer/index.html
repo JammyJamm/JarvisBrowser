@@ -11,13 +11,14 @@
     <link rel="stylesheet" href="dashboard.css" />
     <link rel="stylesheet" href="project-browser.css" />
     <link rel="stylesheet" href="my-documents.css" />
+    <link rel="stylesheet" href="vscode-theme.css" />
   </head>
 
   <body>
     <div class="app-shell">
       <aside class="sidebar">
         <a class="brand" href="#" data-page-link="dashboard" aria-label="Jarvis home">
-          <img src="./icon/logo.svg" alt="" />
+          <img src="./icon/jarvis.svg" alt="" />
           <span>jarvis<span class="brand-browser"> browser</span></span>
         </a>
         <nav class="primary-nav" aria-label="Main navigation">
@@ -42,7 +43,7 @@
 
       <main class="workspace">
         <header class="topbar">
-          <div class="mobile-brand"><img src="./icon/logo.svg" alt="" /><span>Jarvis</span></div>
+          <div class="mobile-brand"><img src="./icon/jarvis.svg" alt="" /><span>Jarvis</span></div>
           <div class="topbar-left">
             <div class="page-heading"><span id="todayDate"></span><h1 id="todayTime"></h1></div>
             <div class="office-timer-bar" id="officeTimerBar" aria-label="Office work timer">
@@ -463,7 +464,7 @@
                     </section>
                     <form id="ai-form" autocomplete="off" onsubmit="event.preventDefault(); return false;">
                       <div class="statusBlock" role="status" aria-live="polite">
-                        <img src="./icon/logo.svg" alt="" />
+                        <img src="./icon/jarvis.svg" alt="" />
                         <p id="statusText">Ready when you are</p>
                         <span id="agentTaskTimer" class="agent-task-timer" aria-live="off" hidden></span>
                       </div>
@@ -1070,6 +1071,20 @@
       </form>
     </dialog>
         </div>
+        <footer class="statusbar" aria-label="Workspace status">
+          <div class="statusbar-left">
+            <span class="statusbar-item"><span class="statusbar-icon feather-icon" data-feather="git-branch" aria-hidden="true"></span><span>main</span></span>
+            <span class="statusbar-item"><span class="statusbar-icon feather-icon" data-feather="x-circle" aria-hidden="true"></span><span>0</span></span>
+            <span class="statusbar-item"><span class="statusbar-icon feather-icon" data-feather="triangle" aria-hidden="true"></span><span>0</span></span>
+            <span class="statusbar-item statusbar-office" id="statusbarOfficeTimer"><span class="statusbar-icon statusbar-office-dot" aria-hidden="true"></span><span>Office: 8h 30m left</span></span>
+          </div>
+          <div class="statusbar-right">
+            <span class="statusbar-item">Ln 1, Col 1</span>
+            <span class="statusbar-item">Spaces: 2</span>
+            <span class="statusbar-item">UTF-8</span>
+            <span class="statusbar-item">Jarvis Browser</span>
+          </div>
+        </footer>
       </main>
     </div>
     <!-- ==========================================================

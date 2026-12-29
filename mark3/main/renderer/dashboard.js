@@ -1580,6 +1580,14 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
         ? `+${formatHM(Math.abs(remainingSecs))}`
         : `${formatHM(remainingSecs)} left`;
     }
+    const statusbarOfficeTimer = document.getElementById("statusbarOfficeTimer");
+    if (statusbarOfficeTimer) {
+      const remainingText = completed
+        ? `+${formatHM(Math.abs(remainingSecs))}`
+        : `${formatHM(remainingSecs)} left`;
+      statusbarOfficeTimer.querySelector("span:last-child").textContent =
+        `Office: ${remainingText}`;
+    }
 
     const fillEl = document.getElementById("officeTimerProgressFill");
     if (fillEl) fillEl.style.width = `${pct}%`;
@@ -3262,7 +3270,13 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     window.setInterval(updateTopbarDateTime, 1000);
     window.addEventListener("resize", updateTopbarDateTime);
 
-    updateTheme(load(keys.theme, "light") === "dark" ? "dark" : "light");
+    const officeTimerBar = document.getElementById("officeTimerBar");
+    const statusbarLeft = document.querySelector(".statusbar-left");
+    if (officeTimerBar && statusbarLeft) {
+      statusbarLeft.appendChild(officeTimerBar);
+    }
+
+    updateTheme(load(keys.theme, "dark") === "light" ? "light" : "dark");
     const sidebarToggle = document.getElementById("sidebarToggle");
     const setSidebarCollapsed = (collapsed, persist = true) => {
       document.body.classList.toggle("sidebar-collapsed", collapsed);
