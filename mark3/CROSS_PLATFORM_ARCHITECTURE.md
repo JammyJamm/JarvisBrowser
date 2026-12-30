@@ -61,11 +61,74 @@ $env:PLAYWRIGHT_MCP_DOWNLOAD_TIMEOUT_MS = "8000"
 $env:PLAYWRIGHT_MCP_RECONNECT_ATTEMPTS = "3"
 $env:PLAYWRIGHT_MCP_RECONNECT_BASE_DELAY_MS = "200"
 $env:PLAYWRIGHT_MCP_RECONNECT_MAX_DELAY_MS = "2000"
+$env:BROWSER_INTERACTION_RETRY_LIMIT = "3"
 ```
 
 Timed-out clicks, submissions, uploads, and other browser actions are not
 replayed. The agent checks connection/page health, reconnects if needed, then
 observes the page before deciding what to do next.
+
+When a click or text-entry interaction fails, the agent refreshes page evidence
+before retrying, uses an exact accessible-role/name interaction for the third
+attempt when the provider supports it, and then captures a new viewport
+screenshot for OCR/visual recovery. `BROWSER_INTERACTION_RETRY_LIMIT` is an
+integer from 1 to 3 (default 3); reducing it starts visual recovery sooner.
+Visual interactions are checked against
+the current page, viewport, scroll position, device-pixel ratio, and—when
+available—the live accessible target bounds. Ambiguous targets require human
+input rather than a guessed interaction. Playwright can also enter text into a
+non-sensitive field after visually focusing it; it verifies the resulting
+screen before continuing. Camofox does not support coordinate clicks or
+coordinate-focused text entry, so it preserves the session and reports that
+limitation instead of simulating visual success.
+
+### Select the browser automation provider
+
+Playwright MCP remains the default. To use an already-running Camofox service,
+set its configured service URL and select the provider before starting Jarvis:
+
+```powershell
+$env:JARVIS_BROWSER_PROVIDER = "camofox"
+$env:CAMOFOX_BASE_URL = "<existing Camofox service URL>"
+# Optional when the service requires bearer authentication:
+$env:CAMOFOX_API_KEY = "<service access key>"
+# Optional secured VNC/noVNC viewer for interactive human verification:
+$env:CAMOFOX_VNC_URL = "<configured interactive viewer URL>"
+$env:CAMOFOX_REQUEST_TIMEOUT_MS = "60000"
+$env:CAMOFOX_CONNECT_ATTEMPTS = "3"
+$env:CAMOFOX_RETRY_DELAY_MS = "250"
+```
+
+`CAMOFOX_BASE_URL` is required only when `JARVIS_BROWSER_PROVIDER` is
+`camofox`; Jarvis does not start, install, or reconfigure the Camofox service.
+The adapter permits plain HTTP only on loopback; configure HTTPS for remote
+services, especially when bearer authentication is enabled.
+The adapter keeps Camofox cookies/profile state under a stable, application-
+specific service identity and creates a separate tab group per task. Closing a
+task closes its tab, not the shared profile session. A Camofox task starts from
+the current non-private page URL when one is available; it does not import
+Playwright cookies or operate on Jarvis private tabs.
+
+When a human-verification challenge is detected, Jarvis keeps the current task
+and provider session alive, exposes the configured interactive viewer (if
+present), and polls page evidence until the challenge clears or
+`BROWSER_VERIFICATION_TIMEOUT_MS` expires. Poll frequency is controlled by
+`BROWSER_VERIFICATION_POLL_INTERVAL_MS`. The default timeout is five minutes
+and the default poll interval is 1.5 seconds. Use a secured viewer endpoint:
+the Camofox VNC plugin may be unencrypted unless the service operator protects
+it.
+On Windows, the installed Camofox server falls back to headless mode when its
+virtual display is unavailable. Jarvis does not enable or expose VNC itself;
+the service operator must enable and secure an interactive viewer before
+setting `CAMOFOX_VNC_URL`.
+
+The installed Camofox REST API supports navigation, accessible-ref click/type,
+scroll, snapshots, screenshots, and download metadata. Its installed version
+does not expose file-upload, select-option, or coordinate-click actions; Jarvis
+fails those actions explicitly rather than reporting false success. Coordinate
+visual fallback remains available with Playwright MCP. A Camofox task that
+needs visual human interaction therefore requires a separately configured
+interactive viewer.
 
 ### Configure a remote Ollama server
 
@@ -76,12 +139,23 @@ default. Existing `AI_MODEL` and `OLLAMA_ENDPOINT` settings remain supported.
 ```powershell
 $env:OLLAMA_BASE_URL = "https://ollama.internal.example"
 $env:OLLAMA_MODEL = "qwen3.5:4b"
+# Optional keep-alive policy, shared by startup preload and inference requests.
+# If unset, Ollama applies its own default.
 $env:OLLAMA_KEEP_ALIVE = "10m"
 $env:OLLAMA_TIMEOUT = "120000"
+# Startup preload defaults to enabled; set to "false" to disable it.
+$env:OLLAMA_PRELOAD_ENABLED = "true"
 # Optional authenticated reverse proxy:
 $env:OLLAMA_API_KEY = "set-this-outside-source-control"
 npm run dev
 ```
+
+When enabled, the backend preloads the configured model asynchronously after
+starting its HTTP listener. Before each inference it checks `/api/ps` and loads
+the model only if it is no longer resident, so eviction or a server restart
+recovers on demand. Health diagnostics report residency, CPU/GPU allocation,
+and memory when the runtime provides it; inference diagnostics report load,
+prompt-evaluation, generation, throughput, and total latency separately.
 
 Alternatively, use `OLLAMA_USERNAME` and `OLLAMA_PASSWORD` for HTTP Basic
 authentication. The Browser Agent displays a **Check connection** control with

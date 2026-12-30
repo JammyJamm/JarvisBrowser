@@ -157,6 +157,15 @@ contextBridge.exposeInMainWorld("pageAgentAPI", {
   runTask: (request) => ipcRenderer.invoke("agent:run-task", request),
   cancelTask: (taskId) =>
     ipcRenderer.invoke("agent:cancel-task", { taskId }),
+  respondToHumanVerification: (requestId, verified) =>
+    ipcRenderer.invoke("agent:human-verification-response", {
+      requestId,
+      verified,
+    }),
+  openHumanVerificationViewer: (requestId) =>
+    ipcRenderer.invoke("agent:open-human-verification-viewer", {
+      requestId,
+    }),
   respondToActionApproval: (requestId, approved) =>
     ipcRenderer.invoke("agent:action-approval-response", {
       requestId,
@@ -168,6 +177,9 @@ contextBridge.exposeInMainWorld("pageAgentAPI", {
       approved,
     }),
   onTaskProgress: createEventSubscriber("agent:task-progress"),
+  onHumanVerificationRequired: createEventSubscriber(
+    "agent:human-verification-required",
+  ),
   onActionApprovalRequired: createEventSubscriber(
     "agent:action-approval-required",
   ),

@@ -49,11 +49,22 @@ const {
   sanitizePageText,
   shouldCaptureTaskVisualEvidence,
 } = require("./playwright-mcp-controller.js");
+const {
+  CamofoxBrowserProvider,
+} = require("./camofox-browser-provider.js");
+const {
+  readVerificationWaitSettings,
+  resolveBrowserProvider,
+} = require("./browser-provider.js");
+const {
+  resolvePendingHumanVerification,
+} = require("./human-verification.js");
 
 let win;
 let tabManager;
 let pageIntelService;
 let playwrightMcpController;
+let camofoxBrowserProvider;
 let officeTimerServicePromise = null;
 let financeKadanServicePromise = null;
 let backendModulePromise = null;
@@ -67,6 +78,7 @@ let lastReverseGeocodeRequestAt = 0;
 const activeDownloads = new Map();
 const activeAgentTasks = new Map();
 const pendingActionApprovals = new Map();
+const pendingHumanVerifications = new Map();
 const hookedSessions = new WeakSet();
 let boundsUpdateGeneration = 0;
 
@@ -80,6 +92,22 @@ function getPlaywrightMcpController() {
     });
   }
   return playwrightMcpController;
+}
+
+function getCamofoxBrowserProvider() {
+  if (!camofoxBrowserProvider) {
+    camofoxBrowserProvider = new CamofoxBrowserProvider({
+      userDataPath: app.getPath("userData"),
+    });
+  }
+  return camofoxBrowserProvider;
+}
+
+function getConfiguredBrowserProvider() {
+  return resolveBrowserProvider(process.env.JARVIS_BROWSER_PROVIDER, {
+    "playwright-mcp": getPlaywrightMcpController,
+    camofox: getCamofoxBrowserProvider,
+  });
 }
 
 function makeAbortError() {
@@ -180,6 +208,79 @@ function requestActionApproval(sender, taskId, details, signal) {
       }
     }
   });
+}
+
+function requestHumanVerification(sender, taskId, details, signal, options = {}) {
+  const waitSettings = readVerificationWaitSettings();
+  const providerName = String(options.providerName || "playwright-mcp");
+  const onStatus = (status) => {
+    if (status.state === "cleared") {
+      console.info(
+        `[Browser] Human verification cleared; continuing the existing ${providerName} task.`,
+      );
+      options.onProgress?.({
+        state: "verification_cleared",
+        provider: providerName,
+        message: "Verification cleared; refreshing page evidence and continuing the current task.",
+      });
+    } else if (status.state === "timeout") {
+      console.warn(
+        `[Browser] Human verification timed out for provider=${providerName}.`,
+      );
+      options.onProgress?.({
+        state: "verification_timeout",
+        provider: providerName,
+        timeoutMs: status.timeoutMs,
+      });
+    } else if (status.state === "connection_retry") {
+      console.warn(
+        `[Browser] Verification status check failed for provider=${providerName}; retry=${status.consecutiveErrors}.`,
+        status.error?.message || status.error,
+      );
+      options.onProgress?.({
+        state: "verification_connection_retry",
+        provider: providerName,
+        consecutiveErrors: status.consecutiveErrors,
+      });
+    } else if (status.state === "connection_recovered") {
+      console.info(
+        `[Browser] Verification status checks recovered for provider=${providerName}.`,
+      );
+      options.onProgress?.({
+        state: "verification_connection_recovered",
+        provider: providerName,
+      });
+    } else if (status.state === "failed") {
+      console.error(
+        `[Browser] Verification monitoring stopped for provider=${providerName}.`,
+        status.error?.message || status.error,
+      );
+      options.onProgress?.({
+        state: "verification_connection_failed",
+        provider: providerName,
+        message: status.error?.message || String(status.error || ""),
+      });
+    }
+  };
+
+  return resolvePendingHumanVerification(
+    sender,
+    taskId,
+    details,
+    signal,
+    {
+      pendingRequests: pendingHumanVerifications,
+      isChallengeActive: options.isChallengeActive,
+      shouldRetryError: options.shouldRetryError,
+      providerName,
+      interactiveViewerAvailable: Boolean(options.interactiveViewerUrl),
+      openInteractiveViewer: options.interactiveViewerUrl
+        ? () => shell.openExternal(options.interactiveViewerUrl)
+        : null,
+      ...waitSettings,
+      onStatus,
+    },
+  );
 }
 
 function resolveShellPath() {
@@ -1051,7 +1152,9 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
   });
   let activeWebContents = null;
   let activeTab = {};
-  let mcpSession = null;
+  let browserProvider = null;
+  let browserProviderName = "";
+  let browserSession = null;
   let ocrCache = null;
   let ocrEvidenceCount = 0;
   const maxOcrEvidenceCount = 5;
@@ -1063,14 +1166,15 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
 
   const getPageSnapshot = async (snapshotOptions = {}) => {
     const targetedSnapshot = typeof snapshotOptions.target === "string";
-    const snapshot = await getPlaywrightMcpController().getPageSnapshot(
-      mcpSession,
-      { ...snapshotOptions, signal: abortController.signal },
-    );
+    const snapshot = await browserProvider.getPageSnapshot(browserSession, {
+      ...snapshotOptions,
+      signal: abortController.signal,
+    });
     if (
       !targetedSnapshot &&
       !activeTab.isPrivate &&
       !isSensitivePage(snapshot) &&
+      !aiEngine.classifyAccessRestriction(snapshot) &&
       shouldCaptureTaskVisualEvidence(command, snapshot)
     ) {
       try {
@@ -1078,10 +1182,30 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
           state: "ocr_running",
           message: "Capturing a page screenshot and reading it with local OCR.",
         });
-        const ocrState = await getPageIntelService().captureTaskOcrEvidence(
-          activeWebContents,
-          { signal: abortController.signal },
-        );
+        let ocrState;
+        if (browserProviderName === "camofox") {
+          const capture = await browserProvider.captureViewportScreenshot(
+            browserSession,
+            { signal: abortController.signal },
+          );
+          const recognition =
+            await getPageIntelService().recognizeViewportScreenshot(
+              capture.screenshotBuffer,
+              { signal: abortController.signal },
+            );
+          ocrState = {
+            ...recognition,
+            screenshotDataUrl:
+              capture.screenshotBuffer.length <= 1_500_000
+                ? `data:image/png;base64,${capture.screenshotBuffer.toString("base64")}`
+                : "",
+          };
+        } else {
+          ocrState = await getPageIntelService().captureTaskOcrEvidence(
+            activeWebContents,
+            { signal: abortController.signal },
+          );
+        }
         const ocrText = sanitizePageText(
           String(ocrState?.text || "")
             .trim()
@@ -1156,13 +1280,85 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
   };
 
   try {
+    const selectedProvider = getConfiguredBrowserProvider();
+    browserProviderName = selectedProvider.name;
+    browserProvider = selectedProvider.provider;
     activeWebContents = tabManager?.getActiveWebContents();
     activeTab = tabManager?.getActiveTab() || {};
-    if (!activeWebContents || activeWebContents.isDestroyed()) {
+    if (
+      browserProviderName === "playwright-mcp" &&
+      (!activeWebContents || activeWebContents.isDestroyed())
+    ) {
       throw new Error("No active browser tab.");
     }
+    if (browserProviderName === "camofox" && activeTab.isPrivate) {
+      throw new Error(
+        "Camofox uses a separate persistent browser profile and cannot run tasks from a private Jarvis tab.",
+      );
+    }
 
-    mcpSession = await getPlaywrightMcpController().openSession(activeWebContents);
+    let initialUrl = "";
+    if (activeWebContents && !activeWebContents.isDestroyed() && !activeTab.isPrivate) {
+      const activeUrl = String(activeWebContents.getURL() || "");
+      try {
+        if (["http:", "https:"].includes(new URL(activeUrl).protocol)) {
+          initialUrl = activeUrl;
+        }
+      } catch {
+        initialUrl = "";
+      }
+    }
+    if (browserProviderName === "camofox" && initialUrl) {
+      const validateUrl = tabManager?.normalizeAndValidateNavigationUrl;
+      if (typeof validateUrl !== "function") {
+        throw new Error("Browser navigation settings are unavailable.");
+      }
+      initialUrl = validateUrl.call(tabManager, initialUrl);
+    }
+    const interactiveViewerUrl =
+      typeof browserProvider.getInteractiveViewerUrl === "function"
+        ? browserProvider.getInteractiveViewerUrl()
+        : "";
+
+    sendProgress({
+      state: "browser_provider_connecting",
+      provider: browserProviderName,
+      message: `Connecting to the ${browserProviderName} browser provider.`,
+    });
+    console.info(`[Browser provider] Connecting provider=${browserProviderName}.`);
+
+    browserSession = await browserProvider.openSession(activeWebContents, {
+      initialUrl,
+      preferredUrl: initialUrl,
+      taskId,
+      signal: abortController.signal,
+    });
+    const connection = await browserProvider.checkConnectionHealth(
+      browserSession,
+      abortController.signal,
+    );
+    if (!connection.connected) {
+      throw new Error(
+        `The ${browserProviderName} browser session did not become healthy${connection.error ? `: ${connection.error}` : "."}`,
+      );
+    }
+    sendProgress({
+      state: "browser_provider_connected",
+      provider: browserProviderName,
+      connectionStatus: "connected",
+      activeTabs: connection.activeTabs,
+      activeSessions: connection.activeSessions,
+      message: `Connected to ${browserProviderName}; browser session is ready.`,
+    });
+    console.info("[Browser provider] Session connected.", {
+      provider: browserProviderName,
+      browserConnected: connection.browserConnected,
+      tabAvailable: connection.tabAvailable,
+      activeTabs: connection.activeTabs,
+      activeSessions: connection.activeSessions,
+      memory: connection.memory,
+      latencyMs: connection.latencyMs,
+    });
 
     if (typeof aiEngine?.runBrowserTask !== "function") {
       throw new Error("Browser task planning is unavailable.");
@@ -1170,13 +1366,49 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
 
     return await aiEngine.runBrowserTask(command, {
       getPageSnapshot,
-      getCurrentPageUrl: () => mcpSession?.page?.url() || "",
+      getCurrentPageUrl: () =>
+        browserSession?.page?.url?.() || browserSession?.currentUrl || "",
+      captureVisualClickEvidence: async ({ signal } = {}) => {
+        const capture = await browserProvider.captureViewportScreenshot(
+          browserSession,
+          { signal },
+        );
+        const ocrStartedAt = performance.now();
+        const ocr = await getPageIntelService().recognizeViewportScreenshot(
+          capture.screenshotBuffer,
+          { signal },
+        );
+        const ocrDurationMs = Math.max(
+          0,
+          Math.round(performance.now() - ocrStartedAt),
+        );
+        return {
+          ...ocr,
+          ocrDurationMs,
+          url: capture.url,
+          viewport: capture.viewport,
+          scrollPosition: capture.scrollPosition,
+          devicePixelRatio: capture.devicePixelRatio,
+          capturedAt: capture.capturedAt,
+        };
+      },
+      clickVisualCoordinates: (coordinates) =>
+        browserProvider.clickViewportCoordinates(browserSession, coordinates),
+      typeVisualText: ({ text, signal } = {}) =>
+        browserProvider.typeAtFocusedElement(browserSession, { text, signal }),
       getRuntimeDiagnostics: aiEngine.getOllamaRuntimeDiagnostics,
       getRuntimeConfig: aiEngine.getOllamaConfig,
+      searchEngineId: String(options.searchEngineId || "google").slice(0, 40),
+      customSearchUrl: String(options.customSearchUrl || "").slice(0, 2048),
       getTaskDownloads: ({ signal } = {}) =>
-        getPlaywrightMcpController().getTaskDownloads(mcpSession, { signal }),
+        browserProvider.getTaskDownloads(browserSession, { signal }),
       selectUploadFiles: async (_context, { signal } = {}) => {
         if (signal?.aborted) throw makeAbortError();
+        if (browserProvider.supportsUploads === false) {
+          throw new Error(
+            `The ${browserProviderName} browser provider does not support file uploads.`,
+          );
+        }
         if (!win || win.isDestroyed()) {
           throw new Error("The browser window is unavailable for file selection.");
         }
@@ -1186,7 +1418,7 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
         });
         if (signal?.aborted) throw makeAbortError();
         if (selection.canceled) return [];
-        if (!mcpSession?.outputDir) {
+        if (!browserSession?.outputDir) {
           throw new Error("The temporary upload workspace is unavailable.");
         }
         const copiedPaths = [];
@@ -1197,7 +1429,7 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
           }
           const safeName = path.basename(filePath);
           const uploadFolder = path.join(
-            mcpSession.outputDir,
+            browserSession.outputDir,
             `user-upload-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 8)}`,
           );
           await fs.mkdir(uploadFolder, { recursive: false });
@@ -1223,17 +1455,59 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
               },
             };
           }
-          return await getPlaywrightMcpController().executeAction(
-            mcpSession,
+          return await browserProvider.executeAction(
+            browserSession,
             validatedRequest,
           );
         } finally {
           ocrCache = null;
         }
       },
+      requestHumanVerification: (details, { signal } = {}) => {
+        console.info(
+          `[Browser] Preserving ${browserProviderName} session and task state during verification.`,
+        );
+        sendProgress({
+          state: "verification_waiting",
+          provider: browserProviderName,
+          sessionPreserved: true,
+          taskPreserved: true,
+        });
+        return requestHumanVerification(
+          event.sender,
+          taskId,
+          details,
+          signal,
+          {
+            providerName: browserProviderName,
+            interactiveViewerUrl,
+            isChallengeActive: async ({ signal: monitorSignal }) => {
+              const currentSnapshot = await browserProvider.getPageSnapshot(
+                browserSession,
+                { signal: monitorSignal },
+              );
+              return Boolean(aiEngine.classifyAccessRestriction(currentSnapshot));
+            },
+            shouldRetryError:
+              browserProviderName === "camofox"
+                ? (error) =>
+                    [
+                      "CAMOFOX_CONNECTION_LOST",
+                      "CAMOFOX_TIMEOUT",
+                      "CAMOFOX_UNAVAILABLE",
+                    ].includes(error?.code) ||
+                    (error?.code !== "CAMOFOX_MEMORY_FAILURE" &&
+                      Number.isInteger(error?.status) &&
+                      error.status >= 500)
+                : undefined,
+            onProgress: sendProgress,
+          },
+        );
+      },
       requestUserApproval: (details, { signal } = {}) =>
         requestActionApproval(event.sender, taskId, details, signal),
-      onProgress: async (progress) => sendProgress(progress),
+      onProgress: async (progress) =>
+        sendProgress({ ...progress, provider: browserProviderName }),
       signal: abortController.signal,
       debug: Boolean(options.debug),
       maxSteps: 40,
@@ -1249,7 +1523,21 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
     throw error;
   } finally {
     activeAgentTasks.delete(taskId);
-    await getPlaywrightMcpController().closeSession(mcpSession);
+    if (browserProvider && browserSession) {
+      try {
+        await browserProvider.closeSession(browserSession);
+      } catch (error) {
+        sendProgress({
+          state: "browser_session_cleanup_failed",
+          provider: browserProviderName,
+          message: error.message,
+        });
+        console.error(
+          `[Browser provider] Could not close ${browserProviderName} session.`,
+          error,
+        );
+      }
+    }
   }
 });
 
@@ -1263,6 +1551,48 @@ ipcMain.handle("agent:cancel-task", async (event, request = {}) => {
   task.controller.abort();
   return { success: true };
 });
+
+ipcMain.handle("agent:human-verification-response", async (event, request = {}) => {
+  assertDashboardIpcCaller(event);
+  const requestId = String(request?.requestId || "");
+  if (request?.verified !== true) {
+    throw new Error("Confirm that manual verification is complete before resuming.");
+  }
+  const pending = pendingHumanVerifications.get(requestId);
+  if (!pending || pending.sender !== event.sender) {
+    throw new Error("This human-verification pause is no longer active.");
+  }
+  const task = activeAgentTasks.get(pending.taskId);
+  if (!task || task.sender !== event.sender || task.controller.signal.aborted) {
+    throw new Error("The browser task is no longer available to resume.");
+  }
+  pending.respond();
+  return { success: true };
+});
+
+ipcMain.handle(
+  "agent:open-human-verification-viewer",
+  async (event, request = {}) => {
+    assertDashboardIpcCaller(event);
+    const requestId = String(request?.requestId || "");
+    const pending = pendingHumanVerifications.get(requestId);
+    if (!pending || pending.sender !== event.sender) {
+      throw new Error("This human-verification pause is no longer active.");
+    }
+    const task = activeAgentTasks.get(pending.taskId);
+    if (!task || task.sender !== event.sender || task.controller.signal.aborted) {
+      throw new Error("The browser task is no longer available.");
+    }
+    if (typeof pending.openInteractiveViewer !== "function") {
+      throw new Error("No interactive browser viewer is configured.");
+    }
+    await pending.openInteractiveViewer();
+    console.info(
+      `[Browser] Opened configured verification viewer for provider=${pending.providerName}.`,
+    );
+    return { success: true };
+  },
+);
 
 const respondToActionApproval = async (event, request = {}) => {
   assertDashboardIpcCaller(event);

@@ -21,6 +21,7 @@
     "mobile:sync": "npm --workspace=@jarvis/mobile run cap:sync"
   },
   "dependencies": {
+    "@askjo/camofox-browser": "^1.9.1",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@playwright/mcp": "^0.0.75",
     "@supabase/supabase-js": "^2.109.0",

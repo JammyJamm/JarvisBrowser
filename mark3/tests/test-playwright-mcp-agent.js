@@ -434,13 +434,222 @@ try {
     ["Add to cart"],
   );
 
+  const visualTestPage = await context.newPage();
+  await visualTestPage.setContent(
+    '<button id="visual-target" onclick="this.textContent=\'Activated\'">Activate target</button>',
+  );
+  const visualTestSession = { page: visualTestPage };
+  const accessibleTestPage = await context.newPage();
+  await accessibleTestPage.setContent(
+    '<button onclick="this.textContent=\'Accessible activation\'">Activate by role</button><input aria-label="Search products" type="search"><input aria-label="Password" type="password">',
+  );
+  const accessibleClick = await mcpController.executeAction(
+    { page: accessibleTestPage },
+    {
+      plan: { type: "click" },
+      target: {
+        ref: "e1",
+        kind: "button",
+        label: "Activate by role",
+      },
+      interactionStrategy: "accessibility",
+    },
+  );
+  assert.match(accessibleClick.description, /accessible role and exact name/i);
+  assert.equal(
+    await accessibleTestPage
+      .getByRole("button", {
+        name: "Accessible activation",
+        exact: true,
+      })
+      .count(),
+    1,
+  );
+  const accessibleType = await mcpController.executeAction(
+    { page: accessibleTestPage },
+    {
+      plan: { type: "type", value: "visual recovery query" },
+      target: {
+        ref: "e2",
+        kind: "input",
+        label: "Search products",
+      },
+      interactionStrategy: "accessibility",
+    },
+  );
+  assert.match(accessibleType.description, /accessible role and exact name/i);
+  assert.equal(
+    await accessibleTestPage.getByRole("searchbox", {
+      name: "Search products",
+      exact: true,
+    }).inputValue(),
+    "visual recovery query",
+  );
+  const searchField = accessibleTestPage.getByRole("searchbox", {
+    name: "Search products",
+    exact: true,
+  });
+  await searchField.fill("");
+  await searchField.focus();
+  await mcpController.typeAtFocusedElement(
+    { page: accessibleTestPage },
+    { text: "coordinate recovery query" },
+  );
+  assert.equal(await searchField.inputValue(), "coordinate recovery query");
+  const passwordField = accessibleTestPage.getByLabel("Password", {
+    exact: true,
+  });
+  await passwordField.focus();
+  await assert.rejects(
+    mcpController.typeAtFocusedElement(
+      { page: accessibleTestPage },
+      { text: "must not be entered" },
+    ),
+    /cannot enter sensitive information/i,
+  );
+  await accessibleTestPage.close();
+  const sensitiveMetadataPage = await context.newPage();
+  await sensitiveMetadataPage.setContent(
+    '<input aria-label="Search products" autocomplete="current-password" value="unchanged">',
+  );
+  await assert.rejects(
+    mcpController.executeAction(
+      { page: sensitiveMetadataPage },
+      {
+        plan: { type: "type", value: "must not be entered" },
+        target: {
+          ref: "e1",
+          kind: "input",
+          label: "Search products",
+        },
+        interactionStrategy: "accessibility",
+      },
+    ),
+    /cannot enter credentials or payment information/i,
+  );
+  assert.equal(
+    await sensitiveMetadataPage
+      .getByRole("textbox", { name: "Search products", exact: true })
+      .inputValue(),
+    "unchanged",
+  );
+  await sensitiveMetadataPage.close();
+  const ambiguousAccessiblePage = await context.newPage();
+  await ambiguousAccessiblePage.setContent(
+    "<button>Continue</button><button>Continue</button>",
+  );
+  await assert.rejects(
+    mcpController.executeAction(
+      { page: ambiguousAccessiblePage },
+      {
+        plan: { type: "click" },
+        target: { kind: "button", label: "Continue" },
+        interactionStrategy: "accessibility",
+      },
+    ),
+    /exact button targets named/i,
+  );
+  assert.equal(
+    await ambiguousAccessiblePage
+      .getByRole("button", { name: "Continue", exact: true })
+      .count(),
+    2,
+  );
+  await ambiguousAccessiblePage.close();
+  const viewportCapture = await mcpController.captureViewportScreenshot(
+    visualTestSession,
+  );
+  assert(Buffer.isBuffer(viewportCapture.screenshotBuffer));
+  assert(viewportCapture.screenshotBuffer.length > 0);
+  assert.deepEqual(viewportCapture.viewport, visualTestPage.viewportSize());
+  assert.deepEqual(
+    viewportCapture.scrollPosition,
+    await visualTestPage.evaluate(() => ({ x: scrollX, y: scrollY })),
+  );
+  assert.equal(viewportCapture.url, visualTestPage.url());
+  const visualTargetBox = await visualTestPage
+    .locator("#visual-target")
+    .boundingBox();
+  assert(visualTargetBox);
+  await assert.rejects(
+    mcpController.clickViewportCoordinates(visualTestSession, {
+      x: visualTargetBox.x + visualTargetBox.width / 2,
+      y: visualTargetBox.y + visualTargetBox.height / 2,
+      expectedUrl: viewportCapture.url,
+      expectedViewport: {
+        width: viewportCapture.viewport.width + 1,
+        height: viewportCapture.viewport.height,
+      },
+      expectedDevicePixelRatio: viewportCapture.devicePixelRatio,
+    }),
+    /page, viewport, or scroll position changed/i,
+  );
+  await assert.rejects(
+    mcpController.clickViewportCoordinates(visualTestSession, {
+      x: visualTargetBox.x + visualTargetBox.width / 2,
+      y: visualTargetBox.y + visualTargetBox.height / 2,
+      expectedUrl: viewportCapture.url,
+      expectedViewport: viewportCapture.viewport,
+      expectedScrollPosition: {
+        x: viewportCapture.scrollPosition.x,
+        y: viewportCapture.scrollPosition.y + 1,
+      },
+      expectedDevicePixelRatio: viewportCapture.devicePixelRatio,
+    }),
+    /page, viewport, or scroll position changed/i,
+  );
+  assert.equal(
+    await visualTestPage.locator("#visual-target").textContent(),
+    "Activate target",
+  );
+  await assert.rejects(
+    mcpController.clickViewportCoordinates(visualTestSession, {
+      x: 0,
+      y: 0,
+      expectedUrl: viewportCapture.url,
+      expectedViewport: viewportCapture.viewport,
+      expectedScrollPosition: viewportCapture.scrollPosition,
+      expectedDevicePixelRatio: viewportCapture.devicePixelRatio,
+      expectedTarget: { kind: "button", label: "Activate target" },
+    }),
+    /target moved after screenshot analysis/i,
+  );
+  const visualClick = await mcpController.clickViewportCoordinates(
+    visualTestSession,
+    {
+      x: visualTargetBox.x + visualTargetBox.width / 2,
+      y: visualTargetBox.y + visualTargetBox.height / 2,
+      expectedUrl: viewportCapture.url,
+      expectedViewport: viewportCapture.viewport,
+      expectedScrollPosition: viewportCapture.scrollPosition,
+      expectedDevicePixelRatio: viewportCapture.devicePixelRatio,
+      expectedTarget: { kind: "button", label: "Activate target" },
+    },
+  );
+  assert.equal(visualClick.success, true);
+  assert.equal(
+    await visualTestPage.locator("#visual-target").textContent(),
+    "Activated",
+  );
+  await visualTestPage.close();
+
   const plans = [
     { action: "click", targetId: 0, answer: "Add the iPhone to the cart." },
     { action: "click", targetId: 1, answer: "Continue to payment." },
     { action: "click", targetId: 0, answer: "Submit payment." },
   ];
   let planIndex = 0;
-  globalThis.fetch = async (_url, request) => {
+  globalThis.fetch = async (url, request) => {
+    if (String(url).endsWith("/api/ps")) {
+      return new Response(
+        JSON.stringify({
+          models: [
+            { name: "qwen3.5:4b", size: 1000, size_vram: 1000 },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
     const body = JSON.parse(request.body);
     const prompt = body.messages?.find(({ role }) => role === "user")?.content;
     assert.match(prompt, /Buy iPhone 18 from Flipkart/i);
@@ -486,26 +695,11 @@ try {
     },
   );
 
-  assert.equal(taskResult.paymentDeclined, true);
+  assert.equal(taskResult.taskState, "READY_FOR_USER_ACTION");
+  assert.equal(taskResult.pendingAction.type, "click");
   assert.equal(taskResult.actions.length, 2);
   assert.equal(planIndex, 3);
-  assert.equal(approvalRequests.length, 1);
-  assert.deepEqual(
-    Object.fromEntries(
-      ["merchant", "amount", "action", "risk", "target"].map((key) => [
-        key,
-        approvalRequests[0][key],
-      ]),
-    ),
-    {
-      merchant: "flipkart.test",
-      amount: "₹99,999",
-      action: "Pay now",
-      risk: "financial",
-      target: "Pay now",
-    },
-  );
-  assert.match(approvalRequests[0].consequence, /charge ₹99,999/);
+  assert.equal(approvalRequests.length, 0);
   assert.equal(await page.evaluate(() => window.paymentSubmitted), false);
 
   const uploadFilePath = path.join(mcpSession.outputDir, "test-upload.txt");

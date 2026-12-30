@@ -46,6 +46,8 @@ assert.equal(typeof exposed.pageAgentAPI.cancelTask, "function");
 assert.equal(typeof exposed.pageAgentAPI.respondToActionApproval, "function");
 assert.equal(typeof exposed.pageAgentAPI.respondToPaymentApproval, "function");
 assert.equal(typeof exposed.pageAgentAPI.onTaskProgress, "function");
+assert.equal(typeof exposed.pageAgentAPI.respondToHumanVerification, "function");
+assert.equal(typeof exposed.pageAgentAPI.onHumanVerificationRequired, "function");
 assert.equal(typeof exposed.pageAgentAPI.onActionApprovalRequired, "function");
 assert.equal(typeof exposed.pageAgentAPI.onPaymentApprovalRequired, "function");
 
@@ -57,6 +59,7 @@ await exposed.pageAgentAPI.getOllamaConfig();
 await exposed.pageAgentAPI.checkOllama();
 await exposed.pageAgentAPI.runTask({ command: "Inspect this page" });
 await exposed.pageAgentAPI.cancelTask("task-1");
+await exposed.pageAgentAPI.respondToHumanVerification("verification-1", true);
 await exposed.pageAgentAPI.respondToActionApproval("approval-1", false);
 await exposed.pageAgentAPI.respondToPaymentApproval("payment-1", false);
 
@@ -71,6 +74,7 @@ assert.deepEqual(
     "agent:ollama-health",
     "agent:run-task",
     "agent:cancel-task",
+    "agent:human-verification-response",
     "agent:action-approval-response",
     "agent:payment-approval-response",
   ],

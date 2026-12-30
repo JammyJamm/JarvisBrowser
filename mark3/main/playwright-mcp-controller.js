@@ -19,6 +19,40 @@ const SENSITIVE_URL_PATTERN =
 const REF_PATTERN = /\[ref=(e\d+)\]/;
 const DEFAULT_RECONNECT_ATTEMPTS = 3;
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 200;
+const ACCESSIBLE_ROLE_BY_KIND = Object.freeze({
+  button: "button",
+  checkbox: "checkbox",
+  combobox: "combobox",
+  input: "textbox",
+  link: "link",
+  menuitem: "menuitem",
+  option: "option",
+  radio: "radio",
+  searchbox: "searchbox",
+  select: "combobox",
+  switch: "switch",
+  tab: "tab",
+  textbox: "textbox",
+  textarea: "textbox",
+});
+
+function accessibleRolesForTarget(target) {
+  const kind = String(target?.kind || "").toLowerCase();
+  const role = ACCESSIBLE_ROLE_BY_KIND[kind];
+  if (!role) return [];
+  return role === "textbox" ? ["textbox", "searchbox"] : [role];
+}
+
+function isSensitiveInputMetadata(metadata) {
+  return (
+    ["password", "tel"].includes(
+      String(metadata?.inputType || "").toLowerCase(),
+    ) ||
+    /\b(?:current-password|new-password|one-time-code|cc-number|cc-exp|cc-csc|cc-name)\b/i.test(
+      String(metadata?.autocomplete || ""),
+    )
+  );
+}
 
 function readPositiveInteger(name, fallback, maximum = 300000) {
   const raw = process.env[name];
@@ -197,6 +231,10 @@ function isSensitivePage(snapshot) {
     SENSITIVE_CONTEXT_PATTERN.test(text) ||
     Boolean(snapshot?.hasSensitiveControl || snapshot?.hasSensitivePaymentControl)
   );
+}
+
+function isSensitiveTarget(label) {
+  return SENSITIVE_CONTROL_PATTERN.test(String(label || ""));
 }
 
 function shouldCaptureTaskVisualEvidence(command, snapshot) {
@@ -461,6 +499,7 @@ class PlaywrightMcpController {
       parentPages: new WeakMap(),
       knownPages: new Set(context.pages()),
       pageListeners: [],
+      mainFrameHttpStatus: new WeakMap(),
       pendingRequests: new Map(),
       requestSequence: session.requestSequence || 0,
       connectionState: "connecting",
@@ -506,11 +545,30 @@ class PlaywrightMcpController {
           session.pendingPage = popup;
           watchPage(popup);
         };
+        const onResponse = (response) => {
+          const request = response.request();
+          if (!request.isNavigationRequest()) return;
+          try {
+            if (request.frame() === watchedPage.mainFrame()) {
+              session.mainFrameHttpStatus.set(watchedPage, {
+                url: response.url(),
+                status: response.status(),
+              });
+            }
+          } catch (error) {
+            console.debug(
+              "[Playwright MCP] Skipped a detached navigation response:",
+              error.message,
+            );
+          }
+        };
         watchedPage.on("download", onDownload);
         watchedPage.on("popup", onPopup);
+        watchedPage.on("response", onResponse);
         session.pageListeners.push(
           { page: watchedPage, event: "download", listener: onDownload },
           { page: watchedPage, event: "popup", listener: onPopup },
+          { page: watchedPage, event: "response", listener: onResponse },
         );
       };
       session.watchPage = watchPage;
@@ -974,11 +1032,16 @@ class PlaywrightMcpController {
     }
     const parsed = parsePlaywrightSnapshot(snapshotText);
     const cleanedText = sanitizePageText(snapshotText).slice(0, 14000);
+    const navigationResponse = session.mainFrameHttpStatus.get(session.page);
 
     return {
       url: session.page.url(),
       title: await session.page.title().catch(() => ""),
       text: cleanedText,
+      httpStatus:
+        navigationResponse?.url === session.page.url()
+          ? navigationResponse.status
+          : null,
       elements: parsed.elements,
       hasSensitiveControl: parsed.hasSensitiveControl,
       hasSensitivePaymentControl: parsed.hasSensitivePaymentControl,
@@ -1014,7 +1077,242 @@ class PlaywrightMcpController {
     }
   }
 
-  async executeAction(session, { plan, target, signal }) {
+  async captureViewportScreenshot(session, { signal } = {}) {
+    throwIfAborted(signal);
+    const page = session?.page;
+    if (!page || page.isClosed()) {
+      throw new Error("There is no active browser page to capture.");
+    }
+    const url = page.url();
+    const viewport = page.viewportSize();
+    if (!viewport?.width || !viewport?.height) {
+      throw new Error("The active browser page has no measurable viewport.");
+    }
+    const pageMetrics = await page.evaluate(() => ({
+      devicePixelRatio: window.devicePixelRatio || 1,
+      scrollX: window.scrollX || 0,
+      scrollY: window.scrollY || 0,
+    }));
+    const screenshotBuffer = await page.screenshot({
+      type: "jpeg",
+      quality: 75,
+      fullPage: false,
+      timeout: this.timeouts.snapshot,
+    });
+    throwIfAborted(signal);
+    const currentViewport = page.isClosed() ? null : page.viewportSize();
+    const currentMetrics = page.isClosed()
+      ? null
+      : await page.evaluate(() => ({
+          devicePixelRatio: window.devicePixelRatio || 1,
+          scrollX: window.scrollX || 0,
+          scrollY: window.scrollY || 0,
+        }));
+    if (
+      page.isClosed() ||
+      page.url() !== url ||
+      !currentViewport ||
+      currentViewport.width !== viewport.width ||
+      currentViewport.height !== viewport.height ||
+      Number(currentMetrics?.devicePixelRatio) !==
+        Number(pageMetrics.devicePixelRatio) ||
+      Number(currentMetrics?.scrollX) !== Number(pageMetrics.scrollX) ||
+      Number(currentMetrics?.scrollY) !== Number(pageMetrics.scrollY)
+    ) {
+      throw new Error(
+        "The page, viewport, or scroll position changed while its screenshot was captured.",
+      );
+    }
+    if (!Buffer.isBuffer(screenshotBuffer) || !screenshotBuffer.length) {
+      throw new Error("The browser returned an empty viewport screenshot.");
+    }
+    return {
+      screenshotBuffer,
+      url,
+      viewport: { width: viewport.width, height: viewport.height },
+      scrollPosition: {
+        x: Number(pageMetrics.scrollX),
+        y: Number(pageMetrics.scrollY),
+      },
+      devicePixelRatio:
+        Number.isFinite(Number(pageMetrics.devicePixelRatio)) &&
+        Number(pageMetrics.devicePixelRatio) > 0
+          ? Number(pageMetrics.devicePixelRatio)
+          : 1,
+      capturedAt: Date.now(),
+    };
+  }
+
+  async clickViewportCoordinates(
+    session,
+    {
+      x,
+      y,
+      expectedUrl,
+      expectedViewport,
+      expectedScrollPosition,
+      expectedDevicePixelRatio,
+      expectedTarget,
+      signal,
+    } = {},
+  ) {
+    throwIfAborted(signal);
+    const page = session?.page;
+    if (!page || page.isClosed()) {
+      throw new Error("There is no active browser page for a visual click.");
+    }
+    const viewport = page.viewportSize();
+    const pageMetrics = await page.evaluate(() => ({
+      devicePixelRatio: window.devicePixelRatio || 1,
+      scrollX: window.scrollX || 0,
+      scrollY: window.scrollY || 0,
+    }));
+    const devicePixelRatio = Number(pageMetrics.devicePixelRatio);
+    if (
+      (expectedUrl && page.url() !== expectedUrl) ||
+      !viewport ||
+      (expectedViewport &&
+        (viewport.width !== expectedViewport.width ||
+          viewport.height !== expectedViewport.height)) ||
+      (expectedScrollPosition &&
+        (Number(pageMetrics.scrollX) !== expectedScrollPosition.x ||
+          Number(pageMetrics.scrollY) !== expectedScrollPosition.y)) ||
+      (Number.isFinite(expectedDevicePixelRatio) &&
+        devicePixelRatio !== expectedDevicePixelRatio)
+    ) {
+      throw new Error(
+      "The page, viewport, or scroll position changed after visual target identification; no coordinate click was sent.",
+      );
+    }
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      x < 0 ||
+      y < 0 ||
+      x >= viewport.width ||
+      y >= viewport.height
+    ) {
+      throw new Error("The visual target is outside the current browser viewport.");
+    }
+    const expectedRoles = accessibleRolesForTarget(expectedTarget);
+    const expectedLabel = String(expectedTarget?.label || "").trim();
+    if (expectedRoles.length && expectedLabel) {
+      const matchingLocators = [];
+      for (const role of expectedRoles) {
+        const locator = page.getByRole(role, {
+          name: expectedLabel,
+          exact: true,
+        });
+        const targetCount = await locator.count();
+        if (targetCount > 1) {
+          throw new Error(
+            "The visual target is ambiguous in the current accessibility tree; no coordinate click was sent.",
+          );
+        }
+        if (targetCount === 1) matchingLocators.push(locator);
+      }
+      if (matchingLocators.length > 1) {
+        throw new Error(
+          "The visual target is ambiguous in the current accessibility tree; no coordinate click was sent.",
+        );
+      }
+      if (matchingLocators.length === 1) {
+        const [locator] = matchingLocators;
+        if (!(await locator.isVisible())) {
+          throw new Error(
+            "The visual target is no longer visible; no coordinate click was sent.",
+          );
+        }
+        const targetBox = await locator.boundingBox();
+        if (
+          !targetBox ||
+          x < targetBox.x ||
+          y < targetBox.y ||
+          x >= targetBox.x + targetBox.width ||
+          y >= targetBox.y + targetBox.height
+        ) {
+          throw new Error(
+            "The visual target moved after screenshot analysis; no stale coordinate click was sent.",
+          );
+        }
+      }
+    }
+    await page.mouse.click(x, y);
+    throwIfAborted(signal);
+    return {
+      success: true,
+      description: "Clicked the visually identified target.",
+    };
+  }
+
+  async typeAtFocusedElement(session, { text, signal } = {}) {
+    throwIfAborted(signal);
+    const page = session?.page;
+    if (!page || page.isClosed()) {
+      throw new Error("There is no active browser page for visual text entry.");
+    }
+    if (typeof text !== "string" || !text.length) {
+      throw new TypeError("Visual text entry requires non-empty text.");
+    }
+    const focusedElement = await page.evaluate(() => {
+      const element = document.activeElement;
+      if (!element) return null;
+      const tag = String(element.tagName || "").toLowerCase();
+      const inputType =
+        tag === "input"
+          ? String(element.getAttribute("type") || "text").toLowerCase()
+          : "";
+      const labelElement = Array.from(document.querySelectorAll("label")).find(
+        (label) => label.control === element,
+      );
+      return {
+        editable:
+          (tag === "input" &&
+            !["button", "checkbox", "file", "hidden", "radio", "submit"].includes(
+              inputType,
+            )) ||
+          tag === "textarea" ||
+          element.isContentEditable === true,
+        inputType,
+        autocomplete: String(element.getAttribute("autocomplete") || ""),
+        label: [
+          element.getAttribute("aria-label"),
+          element.getAttribute("name"),
+          element.getAttribute("placeholder"),
+          labelElement?.innerText,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
+    });
+    if (!focusedElement?.editable) {
+      throw new Error(
+        "The visual interaction did not focus an editable, non-sensitive control.",
+      );
+    }
+    if (
+      isSensitiveTarget(focusedElement.label) ||
+      isSensitiveInputMetadata(focusedElement)
+    ) {
+      throw new Error("Jarvis cannot enter sensitive information visually.");
+    }
+    try {
+      await page.keyboard.insertText(text);
+      throwIfAborted(signal);
+    } catch (error) {
+      error.mayHaveCompleted = true;
+      throw error;
+    }
+    return {
+      success: true,
+      description: "Entered text into the visually focused control.",
+    };
+  }
+
+  async executeAction(
+    session,
+    { plan, target, interactionStrategy = "dom", signal },
+  ) {
     let description;
     switch (plan?.type) {
       case "navigate":
@@ -1027,36 +1325,106 @@ class PlaywrightMcpController {
         description = `Navigated to ${new URL(plan.url).hostname}.`;
         break;
       case "click":
-        if (!target?.ref || !/^e\d+$/.test(target.ref)) {
-          throw new Error("The selected Playwright target is no longer available.");
-        }
-        if (SENSITIVE_CONTROL_PATTERN.test(target.label || "")) {
+      case "type":
+        if (isSensitiveTarget(target?.label)) {
           throw new Error("Jarvis cannot interact with credential or payment fields.");
         }
-        await this.callTool(session, "browser_click", {
-          target: target.ref,
-          element: target.label || target.kind,
-        }, { retrySafe: false, signal });
-        description = `Clicked ${target.label || "the selected control"}.`;
-        break;
-      case "type":
+        if (interactionStrategy === "accessibility") {
+          const roles = accessibleRolesForTarget(target);
+          const label = String(target?.label || "").trim();
+          const page = session?.page;
+          if (!page || page.isClosed()) {
+            throw new Error("There is no active page for accessibility interaction.");
+          }
+          if (!roles.length || !label) {
+            throw new Error(
+              "The target has no supported accessible role and exact name for a safe retry.",
+            );
+          }
+          const matches = [];
+          for (const role of roles) {
+            const locator = page.getByRole(role, { name: label, exact: true });
+            const count = await locator.count();
+            if (count > 1) {
+              throw new Error(
+                `Accessibility retry found ${count} exact ${role} targets named ${JSON.stringify(label)}; exactly one is required.`,
+              );
+            }
+            if (count === 1) matches.push({ locator, role });
+          }
+          if (matches.length !== 1) {
+            throw new Error(
+              `Accessibility retry found ${matches.length} unique targets named ${JSON.stringify(label)}; exactly one is required.`,
+            );
+          }
+          const { locator, role } = matches[0];
+          if (!(await locator.isVisible())) {
+            throw new Error("The accessibility target is not visible.");
+          }
+          if (!(await locator.isEnabled())) {
+            throw new Error("The accessibility target is disabled.");
+          }
+          if (plan.type === "click") {
+            await locator.click({ timeout: this.timeouts.action });
+            description = `Clicked ${label} using its accessible role and exact name.`;
+          } else if (plan.type === "type") {
+            const inputMetadata = await locator.evaluate((element) => ({
+              inputType:
+                String(element.tagName || "").toLowerCase() === "input"
+                  ? String(element.getAttribute("type") || "text").toLowerCase()
+                  : "",
+              autocomplete: String(
+                element.getAttribute("autocomplete") || "",
+              ),
+            }));
+            if (isSensitiveInputMetadata(inputMetadata)) {
+              throw new Error(
+                "Jarvis cannot enter credentials or payment information.",
+              );
+            }
+            await locator.fill(plan.value, {
+              timeout: this.timeouts.action,
+            });
+            description = `Entered text in ${label} using its accessible role and exact name.`;
+          } else {
+            throw new Error(
+              `Accessibility retry does not support ${plan.type} actions.`,
+            );
+          }
+          break;
+        }
         if (!target?.ref || !/^e\d+$/.test(target.ref)) {
           throw new Error("The selected Playwright target is no longer available.");
         }
-        if (SENSITIVE_CONTROL_PATTERN.test(target.label || "")) {
-          throw new Error("Jarvis cannot enter credentials or payment information.");
+        if (plan.type === "click") {
+          await this.callTool(
+            session,
+            "browser_click",
+            {
+              target: target.ref,
+              element: target.label || target.kind,
+            },
+            { retrySafe: false, signal },
+          );
+          description = `Clicked ${target.label || "the selected control"}.`;
+        } else {
+          await this.callTool(
+            session,
+            "browser_type",
+            {
+              target: target.ref,
+              text: plan.value,
+            },
+            { retrySafe: false, signal },
+          );
+          description = `Entered text in ${target.label || "the selected field"}.`;
         }
-        await this.callTool(session, "browser_type", {
-          target: target.ref,
-          text: plan.value,
-        }, { retrySafe: false, signal });
-        description = `Entered text in ${target.label || "the selected field"}.`;
         break;
       case "select":
         if (!target?.ref || !/^e\d+$/.test(target.ref)) {
           throw new Error("The selected Playwright dropdown is no longer available.");
         }
-        if (SENSITIVE_CONTROL_PATTERN.test(target.label || "")) {
+        if (isSensitiveTarget(target.label)) {
           throw new Error("Jarvis cannot interact with credential or payment fields.");
         }
         await this.callTool(session, "browser_select_option", {
@@ -1206,6 +1574,7 @@ class PlaywrightMcpController {
 module.exports = {
   PlaywrightMcpController,
   isSensitivePage,
+  isSensitiveTarget,
   parsePlaywrightSnapshot,
   readCdpEndpoint,
   sanitizePageText,

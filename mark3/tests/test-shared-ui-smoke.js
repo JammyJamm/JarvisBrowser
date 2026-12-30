@@ -264,6 +264,9 @@ async function runSmokeTest() {
       page.evaluate(() => ({
         theme: document.body.dataset.theme,
         colorScheme: getComputedStyle(document.body).colorScheme,
+        background: getComputedStyle(document.body).backgroundColor,
+        statusbar: getComputedStyle(document.querySelector(".statusbar")).backgroundColor,
+        statusbarText: getComputedStyle(document.querySelector(".statusbar")).color,
         sidebar: getComputedStyle(document.querySelector(".sidebar")).backgroundColor,
         browserToolbar: getComputedStyle(
           document.querySelector(".browser-toolbar"),
@@ -275,6 +278,9 @@ async function runSmokeTest() {
     assert.deepStrictEqual(await themeSnapshot(), {
       theme: "dark",
       colorScheme: "dark",
+      background: "rgb(33, 37, 43)",
+      statusbar: "rgb(33, 37, 43)",
+      statusbarText: "rgb(204, 204, 204)",
       sidebar: "rgb(24, 24, 24)",
       browserToolbar: "rgb(24, 24, 24)",
       browserAgent: "rgb(24, 24, 24)",
@@ -284,6 +290,9 @@ async function runSmokeTest() {
     assert.deepStrictEqual(await themeSnapshot(), {
       theme: "light",
       colorScheme: "light",
+      background: "rgb(243, 243, 243)",
+      statusbar: "rgb(0, 122, 204)",
+      statusbarText: "rgb(255, 255, 255)",
       sidebar: "rgb(243, 243, 243)",
       browserToolbar: "rgb(243, 243, 243)",
       browserAgent: "rgb(255, 255, 255)",

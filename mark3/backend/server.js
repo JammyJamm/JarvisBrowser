@@ -388,6 +388,14 @@ const server = app.listen(PORT, HOST, () => {
   console.log("Jarvis Local Backend Started");
   console.log(`http://${HOST}:${PORT} | Model: ${CONFIG.model}`);
   console.log("==========================================");
+  if (typeof aiEngine.preloadOllamaModel === "function") {
+    aiEngine.preloadOllamaModel().catch((error) => {
+      console.warn(
+        "[Ollama] Asynchronous startup preload failed; the next inference will check residency and recover:",
+        error?.message || error,
+      );
+    });
+  }
 });
 
 server.on("error", (err) => {

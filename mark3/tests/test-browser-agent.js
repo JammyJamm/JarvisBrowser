@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import {
+  classifyAccessRestriction,
   executeBrowserAction,
   getBrowserPageSnapshot,
 } from "../backend/browser-agent.js";
@@ -8,6 +9,37 @@ import {
 globalThis.__jarvisValidationMarkInitialized?.();
 
 async function main() {
+  assert.equal(
+    classifyAccessRestriction({
+      title: "Security verification",
+      text: "Please confirm you are human to continue.",
+    })?.type,
+    "human_verification",
+  );
+  assert.equal(
+    classifyAccessRestriction({
+      httpStatus: 429,
+      title: "Request blocked",
+      text: "Too many requests. Try again later.",
+    })?.type,
+    "rate_limit",
+  );
+  assert.equal(
+    classifyAccessRestriction({
+      httpStatus: 403,
+      text: "Access denied. Automated access is not allowed.",
+    })?.type,
+    "access_restricted",
+  );
+  assert.equal(
+    classifyAccessRestriction({
+      title: "CAPTCHA implementation guide",
+      text: "This documentation explains how websites use CAPTCHA challenges.",
+    }),
+    null,
+    "Ordinary content mentioning CAPTCHA should not pause the agent.",
+  );
+
   const browser = globalThis.__jarvisMeasureValidation
     ? await globalThis.__jarvisMeasureValidation("browser_initialization", () =>
         chromium.launch({ headless: true }),

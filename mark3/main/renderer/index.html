@@ -463,6 +463,14 @@
                         <button id="approvePaymentButton" class="primary-button" type="button">Approve this action</button>
                       </div>
                     </section>
+                    <section id="humanVerificationPanel" class="human-verification-panel" role="alertdialog" aria-labelledby="humanVerificationTitle" aria-live="assertive" hidden>
+                      <h3 id="humanVerificationTitle">Manual verification required</h3>
+                      <p id="humanVerificationMessage">Complete the verification in the browser. Jarvis will not solve or bypass it.</p>
+                      <div class="human-verification-controls">
+                        <button id="openHumanVerificationViewerBtn" class="subtle-button" type="button" hidden>Open Camofox session</button>
+                        <button id="resumeHumanVerificationBtn" class="primary-button" type="button">I finished verification — resume</button>
+                      </div>
+                    </section>
                     <form id="ai-form" autocomplete="off" onsubmit="event.preventDefault(); return false;">
                       <div class="statusBlock" role="status" aria-live="polite">
                         <img src="./icon/jarvis.svg" alt="" />
@@ -1074,16 +1082,16 @@
         </div>
         <footer class="statusbar" aria-label="Workspace status">
           <div class="statusbar-left">
-            <span class="statusbar-item"><span class="statusbar-icon feather-icon" data-feather="git-branch" aria-hidden="true"></span><span>main</span></span>
-            <span class="statusbar-item"><span class="statusbar-icon feather-icon" data-feather="x-circle" aria-hidden="true"></span><span>0</span></span>
-            <span class="statusbar-item"><span class="statusbar-icon feather-icon" data-feather="triangle" aria-hidden="true"></span><span>0</span></span>
-            <span class="statusbar-item statusbar-office" id="statusbarOfficeTimer"><span class="statusbar-icon statusbar-office-dot" aria-hidden="true"></span><span>Office: 8h 30m left</span></span>
+            <span class="statusbar-item statusbar-branch"><span class="statusbar-icon feather-icon" data-feather="git-branch" aria-hidden="true"></span><span>main</span></span>
           </div>
           <div class="statusbar-right">
-            <span class="statusbar-item">Ln 1, Col 1</span>
-            <span class="statusbar-item">Spaces: 2</span>
-            <span class="statusbar-item">UTF-8</span>
-            <span class="statusbar-item">Jarvis Browser</span>
+            <span class="statusbar-item"><span>Start at:</span><time id="statusbarOfficeStart">--:--</time></span>
+            <span class="statusbar-item statusbar-office-elapsed" aria-label="Office timer elapsed"><span class="statusbar-icon statusbar-office-dot" aria-hidden="true"></span><time id="statusbarOfficeElapsed">00:00:00</time></span>
+            <span class="statusbar-item"><span>End at:</span><time id="statusbarOfficeEnd">--:--</time></span>
+            <button id="statusbarOfficeNetwork" class="statusbar-item statusbar-network" type="button" aria-label="Office network settings" title="Manage office network and timer">
+              <span class="statusbar-icon feather-icon" data-feather="wifi" aria-hidden="true"></span>
+              <span id="statusbarOfficeNetworkName">Checking...</span>
+            </button>
           </div>
         </footer>
       </main>

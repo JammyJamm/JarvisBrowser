@@ -29,12 +29,28 @@
   const approvalConsequence = document.getElementById("paymentApprovalConsequence");
   const approveButton = document.getElementById("approvePaymentButton");
   const denyButton = document.getElementById("denyPaymentButton");
+  const humanVerificationPanel = document.getElementById(
+    "humanVerificationPanel",
+  );
+  const humanVerificationMessage = document.getElementById(
+    "humanVerificationMessage",
+  );
+  const humanVerificationTitle = document.getElementById(
+    "humanVerificationTitle",
+  );
+  const resumeHumanVerificationButton = document.getElementById(
+    "resumeHumanVerificationBtn",
+  );
+  const openHumanVerificationViewerButton = document.getElementById(
+    "openHumanVerificationViewerBtn",
+  );
 
   let isExecuting = false;
   let activeTaskId = "";
   let taskStartedAt = 0;
   let taskTimerInterval = null;
   let pendingApproval = null;
+  let pendingHumanVerification = null;
   let lastOllamaHealthResult = "";
   const taskCards = new Map();
 
@@ -331,11 +347,25 @@
     task.trace.hidden = false;
     if (progress.phase === "metrics") {
       if (progress.stage === "ollama_runtime") {
+        const memory = progress.memory || {};
+        const residency =
+          progress.loaded === true
+            ? "resident"
+            : progress.loaded === false
+              ? "not resident"
+              : "residency unknown";
         record.metrics = [
-          `${progress.model || "Configured model"}${progress.loaded ? " loaded" : " not loaded"}`,
+          `${progress.model || "Configured model"} ${residency}`,
           `keep-alive ${progress.keepAlive || "unknown"}`,
           progress.expiresAt
             ? `expires ${new Date(progress.expiresAt).toLocaleTimeString()}`
+            : "",
+          `execution ${progress.executionMode || "unknown"}`,
+          Number.isFinite(memory.cpuBytes)
+            ? `CPU ${memory.cpuBytes} bytes`
+            : "",
+          Number.isFinite(memory.gpuBytes)
+            ? `GPU ${memory.gpuBytes} bytes`
             : "",
           progress.accelerator || "",
         ]
@@ -348,8 +378,16 @@
             ? `${progress.promptTokens} prompt / ${progress.generatedTokens} generated tokens`
             : `${progress.promptChars || 0} prompt characters; token counts unavailable`;
         const timings = [
+          progress.coldStart === true
+            ? "cold start"
+            : progress.coldStart === false
+              ? "warm start"
+              : "",
           Number.isFinite(progress.modelLoadMs)
             ? `load ${progress.modelLoadMs} ms`
+            : "",
+          Number.isFinite(progress.modelPreparationMs)
+            ? `residency check ${progress.modelPreparationMs} ms`
             : "",
           Number.isFinite(progress.promptEvalMs)
             ? `prompt eval ${progress.promptEvalMs} ms`
@@ -359,6 +397,15 @@
             : "",
           Number.isFinite(progress.tokensPerSecond)
             ? `${progress.tokensPerSecond} tokens/s`
+            : "",
+          Number.isFinite(progress.totalInferenceLatencyMs)
+            ? `total inference ${progress.totalInferenceLatencyMs} ms`
+            : "",
+          progress.residencyBefore
+            ? `resident before ${progress.residencyBefore.loaded}`
+            : "",
+          progress.residencyAfter
+            ? `resident after ${progress.residencyAfter.loaded}`
             : "",
         ].filter(Boolean);
         record.metrics = `${progress.model || "Ollama"} · ${tokenCount}${timings.length ? ` · ${timings.join(" · ")}` : ""}`;
@@ -420,7 +467,52 @@
     const task = taskCards.get(progress.taskId);
     if (!task) return;
 
-    if (progress.state === "ollama_health") {
+    if (progress.state === "browser_provider_connecting") {
+      addTaskStep(task, progress.message || "Connecting to the browser provider.");
+      task.status.textContent = progress.message || "Connecting to the browser provider…";
+    } else if (progress.state === "browser_provider_connected") {
+      addTaskStep(task, progress.message || "Browser provider connected.", null, "complete");
+    } else if (progress.state === "verification_cleared") {
+      if (pendingHumanVerification?.taskId === progress.taskId) {
+        pendingHumanVerification = null;
+        if (humanVerificationPanel) humanVerificationPanel.hidden = true;
+      }
+      addTaskStep(task, progress.message, null, "complete");
+    } else if (progress.state === "verification_timeout") {
+      pendingHumanVerification = null;
+      if (humanVerificationPanel) humanVerificationPanel.hidden = true;
+      addTaskStep(
+        task,
+        "Human verification timed out; the task was not restarted.",
+        null,
+        "skipped",
+      );
+    } else if (progress.state === "verification_connection_retry") {
+      task.status.textContent =
+        "The browser connection was interrupted; checking the same session again…";
+      addTaskStep(
+        task,
+        "Verification status check failed; retrying without restarting the browser task.",
+        null,
+        "skipped",
+      );
+    } else if (progress.state === "verification_connection_recovered") {
+      addTaskStep(
+        task,
+        "The browser connection recovered; verification monitoring continued.",
+        null,
+        "complete",
+      );
+    } else if (progress.state === "verification_connection_failed") {
+      pendingHumanVerification = null;
+      if (humanVerificationPanel) humanVerificationPanel.hidden = true;
+      addTaskStep(
+        task,
+        `Verification monitoring stopped: ${progress.message || "the provider session is unavailable."}`,
+        null,
+        "skipped",
+      );
+    } else if (progress.state === "ollama_health") {
       setOllamaConnectionStatus(progress);
       if (progress.status === "checking") {
         task.status.textContent = "Checking the configured Ollama server…";
@@ -482,8 +574,33 @@
       updateArchitectureCondition(
         "executing",
         4,
-        "Playwright MCP is carrying out a validated browser action.",
+        `${progress.provider || "The browser provider"} is carrying out a validated browser action.`,
         "yes",
+      );
+    } else if (String(progress.state || "").startsWith("visual_click_")) {
+      const details = [];
+      if (Number.isInteger(progress.attempt)) {
+        details.push(
+          `attempt ${progress.attempt}/${progress.attemptLimit || 3}`,
+        );
+      }
+      if (Number.isFinite(progress.confidence)) {
+        details.push(`${Math.round(progress.confidence * 100)}% confidence`);
+      }
+      if (Number.isFinite(progress.x) && Number.isFinite(progress.y)) {
+        details.push(`viewport ${progress.x.toFixed(1)}, ${progress.y.toFixed(1)}`);
+      }
+      if (
+        Number.isFinite(progress.width) &&
+        Number.isFinite(progress.height)
+      ) {
+        details.push(`image ${progress.width}x${progress.height}`);
+      }
+      addTaskStep(
+        task,
+        `${progress.message || "Visual click recovery"}${details.length ? ` (${details.join(" · ")})` : ""}`,
+        null,
+        progress.success === false ? "skipped" : "info",
       );
     } else if (progress.state === "waiting_for_user_approval") {
       task.status.textContent = progress.message || "Waiting for your approval before continuing.";
@@ -493,9 +610,25 @@
         "User approval is required before this action.",
         "yes",
       );
+    } else if (progress.state === "ready_for_user_action") {
+      addTaskStep(task, progress.message, null, "info");
+      task.status.hidden = true;
+      updateArchitectureCondition(
+        "approval",
+        5,
+        "The task is prepared; complete the final consequential action manually.",
+        "yes",
+      );
     } else if (progress.state === "task_state") {
       if (
-        ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "BLOCKED", "NEEDS_USER_INPUT"].includes(
+        [
+          "COMPLETED",
+          "PARTIALLY_COMPLETED",
+          "FAILED",
+          "BLOCKED",
+          "NEEDS_USER_INPUT",
+          "READY_FOR_USER_ACTION",
+        ].includes(
           progress.taskState,
         )
       ) {
@@ -503,6 +636,35 @@
       } else {
         task.status.textContent = progress.message || "Working on the requested task…";
       }
+      if (progress.taskState === "WAITING_FOR_HUMAN_VERIFICATION") {
+        updateArchitectureCondition(
+          "blocked",
+          4,
+          progress.message || "Waiting for manual human verification.",
+          "yes",
+        );
+      } else if (progress.taskState === "TEMPORARILY_BLOCKED") {
+        updateArchitectureCondition(
+          "blocked",
+          4,
+          progress.message || "Temporarily blocked by the destination.",
+          "yes",
+        );
+      } else if (progress.taskState === "RESUMING") {
+        updateArchitectureCondition(
+          "planning",
+          4,
+          progress.message || "Rechecking the page before resuming.",
+          "yes",
+        );
+      }
+    } else if (progress.state === "access_restriction") {
+      addTaskStep(
+        task,
+        progress.message || "Automation paused because the destination restricted access.",
+        null,
+        "skipped",
+      );
     } else if (progress.state === "step_complete") {
       addTaskStep(
         task,
@@ -560,6 +722,113 @@
       `The task is paused for approval before ${request.action || "this action"}.`,
       "working",
     );
+  }
+
+  function showHumanVerification(request) {
+    if (
+      !request ||
+      request.taskId !== activeTaskId ||
+      !humanVerificationPanel
+    ) {
+      return;
+    }
+    pendingHumanVerification = request;
+    const humanCheck = request.type === "human_verification";
+    const site = request.hostname ? ` Current site: ${request.hostname}.` : "";
+    if (humanVerificationTitle) {
+      humanVerificationTitle.textContent = humanCheck
+        ? "Manual verification required"
+        : "Browser temporarily paused";
+    }
+    if (humanVerificationMessage) {
+      const providerInstruction =
+        request.providerName === "camofox"
+          ? request.interactiveViewerAvailable
+            ? " Use the configured Camofox session viewer to complete it."
+            : " No interactive Camofox viewer is configured; set CAMOFOX_VNC_URL to the secured viewer for this service."
+          : " Resolve it in the active browser tab.";
+      humanVerificationMessage.textContent =
+        `${request.message || "The page requires manual attention."}${site}${providerInstruction} Jarvis will not solve or bypass verification challenges. The task session is preserved and will resume automatically when the challenge clears.`;
+    }
+    if (openHumanVerificationViewerButton) {
+      openHumanVerificationViewerButton.hidden =
+        !request.interactiveViewerAvailable;
+      openHumanVerificationViewerButton.disabled = false;
+    }
+    if (resumeHumanVerificationButton) {
+      resumeHumanVerificationButton.textContent = humanCheck
+        ? "I finished verification — resume"
+        : "Access is restored — resume";
+    }
+    humanVerificationPanel.hidden = false;
+    setStatus(
+      humanCheck
+        ? "Browser task paused for manual verification."
+        : "Browser task temporarily blocked.",
+      "working",
+    );
+    recordArchitectureActivity(
+      request.message || "Waiting for manual browser verification.",
+      "warning",
+    );
+  }
+
+  async function resumeAfterHumanVerification() {
+    const request = pendingHumanVerification;
+    if (!request) return;
+    pendingHumanVerification = null;
+    if (resumeHumanVerificationButton) {
+      resumeHumanVerificationButton.disabled = true;
+    }
+
+    async function openHumanVerificationViewer() {
+      const request = pendingHumanVerification;
+      if (!request || !request.interactiveViewerAvailable) return;
+      if (openHumanVerificationViewerButton) {
+        openHumanVerificationViewerButton.disabled = true;
+      }
+      try {
+        const openViewer = window.pageAgentAPI?.openHumanVerificationViewer;
+        if (typeof openViewer !== "function") {
+          throw new Error("The configured browser viewer cannot be opened.");
+        }
+        await openViewer(request.requestId);
+        setStatus("Opened the configured verification session.", "working");
+      } catch (error) {
+        setStatus(
+          error?.message || "Could not open the verification session.",
+          "error",
+        );
+        logToPanel("Verification viewer failed", error?.message || error);
+      } finally {
+        if (openHumanVerificationViewerButton) {
+          openHumanVerificationViewerButton.disabled = false;
+        }
+      }
+    }
+    try {
+      const respond = window.pageAgentAPI?.respondToHumanVerification;
+      if (typeof respond !== "function") {
+        throw new Error("Manual verification resume is unavailable.");
+      }
+      await respond(request.requestId, true);
+      if (humanVerificationPanel) humanVerificationPanel.hidden = true;
+      setStatus("Rechecking the page before continuing…", "working");
+    } catch (error) {
+      pendingHumanVerification = request;
+      setStatus(
+        error?.message || "Could not resume after manual verification.",
+        "error",
+      );
+      logToPanel(
+        "Verification resume failed",
+        error?.message || error,
+      );
+    } finally {
+      if (resumeHumanVerificationButton) {
+        resumeHumanVerificationButton.disabled = false;
+      }
+    }
   }
 
   async function respondToActionApproval(approved) {
@@ -620,7 +889,13 @@
     logToPanel(`Task started: ${command}`);
 
     try {
-      const result = await window.pageAgentAPI.runTask({ taskId, command });
+      const settings = window.jarvisCore?.settings?.getAllSync?.() || {};
+      const result = await window.pageAgentAPI.runTask({
+        taskId,
+        command,
+        searchEngineId: String(settings.defaultSearchEngine || "google"),
+        customSearchUrl: String(settings.customSearchUrl || "").slice(0, 2048),
+      });
       if (!result || (!result.success && !result.taskState)) {
         throw new Error(result?.error || "The browser task did not complete.");
       }
@@ -628,7 +903,12 @@
       if (task) {
         task.status.hidden = true;
         if (
-          ["PARTIALLY_COMPLETED", "BLOCKED", "NEEDS_USER_INPUT"].includes(
+          [
+            "PARTIALLY_COMPLETED",
+            "BLOCKED",
+            "NEEDS_USER_INPUT",
+            "READY_FOR_USER_ACTION",
+          ].includes(
             result.taskState,
           ) ||
           result.paymentDeclined
@@ -647,7 +927,11 @@
           ? "cancelled"
           : result.taskState === "COMPLETED" || (!result.taskState && result.success)
             ? "complete"
-            : ["BLOCKED", "NEEDS_USER_INPUT"].includes(result.taskState)
+            : [
+                "BLOCKED",
+                "NEEDS_USER_INPUT",
+                "READY_FOR_USER_ACTION",
+              ].includes(result.taskState)
               ? "partial"
               : result.taskState === "FAILED"
                 ? "error"
@@ -658,7 +942,9 @@
       );
       setStatus(
         result.reply || "The requested outcome could not be verified.",
-        result.success || result.taskState === "NEEDS_USER_INPUT"
+        result.success ||
+          result.taskState === "NEEDS_USER_INPUT" ||
+          result.taskState === "READY_FOR_USER_ACTION"
           ? "ready"
           : "error",
       );
@@ -694,6 +980,8 @@
       stopTaskTimer();
       pendingApproval = null;
       if (approvalPanel) approvalPanel.hidden = true;
+      pendingHumanVerification = null;
+      if (humanVerificationPanel) humanVerificationPanel.hidden = true;
       if (submitButton) submitButton.disabled = false;
       if (stopButton) stopButton.hidden = true;
       isExecuting = false;
@@ -710,6 +998,8 @@
     const taskId = activeTaskId;
     pendingApproval = null;
     if (approvalPanel) approvalPanel.hidden = true;
+    pendingHumanVerification = null;
+    if (humanVerificationPanel) humanVerificationPanel.hidden = true;
     setStatus("Stopping the browser task…", "working");
     try {
       await window.pageAgentAPI.cancelTask(taskId);
@@ -719,6 +1009,7 @@
   }
 
   window.pageAgentAPI?.onTaskProgress?.(handleTaskProgress);
+  window.pageAgentAPI?.onHumanVerificationRequired?.(showHumanVerification);
   const subscribeToApproval =
     window.pageAgentAPI?.onActionApprovalRequired ||
     window.pageAgentAPI?.onPaymentApprovalRequired;
@@ -740,6 +1031,12 @@
   });
   denyButton?.addEventListener("click", () => {
     respondToActionApproval(false);
+  });
+  resumeHumanVerificationButton?.addEventListener("click", () => {
+    void resumeAfterHumanVerification();
+  });
+  openHumanVerificationViewerButton?.addEventListener("click", () => {
+    void openHumanVerificationViewer();
   });
 
   input?.addEventListener("keydown", (event) => {

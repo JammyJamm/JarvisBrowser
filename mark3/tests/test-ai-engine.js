@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { waitForChallengeClear } = require("../main/browser-provider.js");
 
 const ollamaEnvironmentKeys = [
   "OLLAMA_BASE_URL",
@@ -8,6 +12,9 @@ const ollamaEnvironmentKeys = [
   "OLLAMA_API_KEY",
   "OLLAMA_USERNAME",
   "OLLAMA_PASSWORD",
+  "OLLAMA_KEEP_ALIVE",
+  "OLLAMA_PRELOAD_ENABLED",
+  "BROWSER_INTERACTION_RETRY_LIMIT",
   "AI_MODEL",
 ];
 const originalOllamaEnvironment = Object.fromEntries(
@@ -15,13 +22,107 @@ const originalOllamaEnvironment = Object.fromEntries(
 );
 for (const key of ollamaEnvironmentKeys) delete process.env[key];
 process.env.AI_MODEL = "qwen3.5:4b";
+process.env.OLLAMA_KEEP_ALIVE = "10m";
 
 const originalFetch = globalThis.fetch;
+const originalFetchDescriptor = Object.getOwnPropertyDescriptor(
+  globalThis,
+  "fetch",
+);
+let testFetch = originalFetch;
+let lifecycleTestResidentModels = null;
+let lifecycleTestLoadDurationNs = 0;
+Object.defineProperty(globalThis, "fetch", {
+  configurable: true,
+  enumerable: originalFetchDescriptor?.enumerable ?? false,
+  get() {
+    return async (url, request = {}) => {
+      const endpoint = new URL(url);
+      if (
+        endpoint.pathname.endsWith("/api/ps") &&
+        request.cache === "no-store"
+      ) {
+        return new Response(
+          JSON.stringify({
+            models: lifecycleTestResidentModels ?? [
+              { name: "qwen3.5:4b", size: 1000, size_vram: 1000 },
+              { name: "remote-qwen:4b", size: 1000, size_vram: 1000 },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (endpoint.pathname.endsWith("/api/generate") && request.body) {
+        const body = JSON.parse(request.body);
+        if (body.prompt === "" && body.stream === false) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          lifecycleTestResidentModels = [
+            { name: body.model, size: 1000, size_vram: 1000 },
+          ];
+          return new Response(
+            JSON.stringify({ load_duration: lifecycleTestLoadDurationNs }),
+            {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+      return testFetch(url, request);
+    };
+  },
+  set(fetchImpl) {
+    testFetch = fetchImpl;
+  },
+});
 const {
   default: aiEngine,
   verifyBrowserTask,
 } = await import("../backend/aiEngine.js");
+const {
+  InteractionRetryManager,
+  readInteractionRetryLimit,
+} = await import("../backend/interaction-retry-manager.js");
 globalThis.__jarvisValidationMarkInitialized?.();
+
+const retryWarnings = [];
+assert.equal(readInteractionRetryLimit({}, { warn: (message) => retryWarnings.push(message) }), 3);
+assert.equal(
+  readInteractionRetryLimit(
+    { BROWSER_INTERACTION_RETRY_LIMIT: "2" },
+    { warn: (message) => retryWarnings.push(message) },
+  ),
+  2,
+);
+assert.equal(
+  readInteractionRetryLimit(
+    { BROWSER_INTERACTION_RETRY_LIMIT: "4" },
+    { warn: (message) => retryWarnings.push(message) },
+  ),
+  3,
+);
+assert.equal(retryWarnings.length, 1);
+const retryManager = new InteractionRetryManager({
+  actionId: "interaction-regression",
+  attemptLimit: 2,
+});
+const firstRetryAttempt = retryManager.beginAttempt("playwright-dom");
+retryManager.recordFailure(
+  firstRetryAttempt,
+  new Error("Click failed at https://private.example/path"),
+);
+const secondRetryAttempt = retryManager.beginAttempt("refreshed-dom");
+retryManager.recordFailure(secondRetryAttempt, new Error("Not found"));
+assert.equal(retryManager.isVisualRecoveryReady, true);
+assert.equal(retryManager.attempts[0].failureReason, "Click failed at [URL]");
+const successfulRetryManager = new InteractionRetryManager({
+  actionId: "separate-action",
+});
+successfulRetryManager.recordSuccess(
+  successfulRetryManager.beginAttempt("playwright-dom"),
+);
+assert.equal(successfulRetryManager.hasAttemptsRemaining, false);
+assert.equal(successfulRetryManager.isVisualRecoveryReady, false);
 
 const healthyRuntimeDiagnostics = async () => ({
   status: "connected",
@@ -50,6 +151,21 @@ const ollamaChatResponse = (value) =>
       done: true,
     }),
     { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+const ollamaDestinationNameResponse = (
+  canonicalName,
+  confidence = "high",
+  candidateUrl = "",
+) =>
+  ollamaChatResponse({
+    canonicalName,
+    confidence,
+    ...(candidateUrl ? { candidateUrl } : {}),
+  });
+const isDestinationNameRequest = (body) =>
+  Boolean(
+    body.format?.properties?.canonicalName &&
+      body.format?.properties?.confidence,
   );
 const getRequestPrompt = (body) =>
   body.prompt ??
@@ -101,10 +217,238 @@ try {
   assert.equal(result.reply, "Hello from Ollama.");
   assert.equal(result.model, "qwen3.5:4b");
 
+  lifecycleTestResidentModels = [];
+  lifecycleTestLoadDurationNs = 800_000_000;
+  let coldInferenceLog = "";
+  const originalConsoleInfo = console.info;
+  console.info = (message, ...args) => {
+    if (String(message).startsWith("[Ollama] inference ")) {
+      coldInferenceLog = String(message);
+    } else {
+      originalConsoleInfo(message, ...args);
+    }
+  };
+  globalThis.fetch = async (url, request) => {
+    assert.equal(String(url), "http://127.0.0.1:11434/api/generate");
+    const body = JSON.parse(request.body);
+    assert.equal(body.keep_alive, "10m");
+    assert.notEqual(body.prompt, "");
+    return new Response(
+      `${JSON.stringify({
+        model: "qwen3.5:4b",
+        response: "metrics response",
+        done: true,
+        load_duration: 0,
+        prompt_eval_count: 12,
+        eval_count: 4,
+        prompt_eval_duration: 25_000_000,
+        eval_duration: 50_000_000,
+        total_duration: 75_000_000,
+      })}\n`,
+      { status: 200, headers: { "Content-Type": "application/x-ndjson" } },
+    );
+  };
+  try {
+    const coldMetricsReply = await aiEngine.chat("Return a short response");
+    assert.equal(coldMetricsReply.reply, "metrics response");
+  } finally {
+    console.info = originalConsoleInfo;
+    lifecycleTestResidentModels = null;
+    lifecycleTestLoadDurationNs = 0;
+  }
+  assert.match(coldInferenceLog, /start=cold/);
+  assert.match(coldInferenceLog, /resident_before=false resident_after=true/);
+  assert.match(coldInferenceLog, /execution_after=GPU/);
+  assert.match(coldInferenceLog, /load_ms=800/);
+  assert.match(coldInferenceLog, /prompt_eval_ms=25/);
+  assert.match(coldInferenceLog, /generated_tokens=4 generation_ms=50/);
+  assert.match(coldInferenceLog, /tokens_per_second=80/);
+  const modelPreparationMs = Number(
+    coldInferenceLog.match(/model_preparation_ms=(\d+)/)?.[1],
+  );
+  const totalInferenceLatencyMs = Number(
+    coldInferenceLog.match(/total_ms=(\d+)/)?.[1],
+  );
+  assert(Number.isFinite(modelPreparationMs));
+  assert(totalInferenceLatencyMs >= modelPreparationMs);
+
+  let verificationSnapshotCount = 0;
+  let verificationRequestCount = 0;
+  const verificationProgress = [];
+  const plannerPrompts = [];
+  const verifiedPage = {
+    url: "https://verification.example/welcome",
+    title: "Welcome",
+    text: "The page is ready.",
+    elements: [],
+  };
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    plannerPrompts.push(getRequestPrompt(body));
+    return ollamaResponse(
+      isTaskVerificationRequest(body)
+        ? completedTaskVerification("The page is ready.")
+        : { action: "answer", answer: "The page is ready." },
+    );
+  };
+  const resumedVerificationTask = await aiEngine.runBrowserTask(
+    "Summarize the current page",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => {
+        verificationSnapshotCount += 1;
+        return verificationSnapshotCount === 1
+          ? {
+              url: "https://verification.example/challenge",
+              title: "Security verification",
+              text: "Complete the CAPTCHA verification to continue. private-marker",
+              elements: [],
+            }
+          : verifiedPage;
+      },
+      executeAction: async () => {
+        throw new Error("The resumed answer task should not execute actions.");
+      },
+      requestHumanVerification: async (details) => {
+        verificationRequestCount += 1;
+        assert.equal(details.type, "human_verification");
+        assert.equal(details.url, "https://verification.example/challenge");
+      },
+      onProgress: async (event) => verificationProgress.push(event),
+    },
+  );
+  assert.equal(resumedVerificationTask.taskState, "COMPLETED");
+  assert.equal(verificationRequestCount, 1);
+  assert.equal(verificationSnapshotCount, 2);
+  assert(
+    verificationProgress.some(
+      ({ taskState }) => taskState === "WAITING_FOR_HUMAN_VERIFICATION",
+    ),
+  );
+  assert(
+    verificationProgress.some(({ taskState }) => taskState === "RESUMING"),
+  );
+  let automaticChallengeActive = true;
+  let automaticSnapshotCount = 0;
+  const automaticallyResumedTask = await aiEngine.runBrowserTask(
+    "Summarize the current page",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => {
+        automaticSnapshotCount += 1;
+        return automaticChallengeActive
+          ? {
+              url: "https://verification.example/challenge",
+              title: "Security verification",
+              text: "Complete the CAPTCHA verification to continue.",
+              elements: [],
+            }
+          : verifiedPage;
+      },
+      executeAction: async () => {
+        throw new Error("The automatically resumed answer task should not execute actions.");
+      },
+      requestHumanVerification: async (_details, { signal } = {}) => {
+        setTimeout(() => {
+          automaticChallengeActive = false;
+        }, 10);
+        return waitForChallengeClear({
+          isChallengeActive: async () => automaticChallengeActive,
+          signal,
+          timeoutMs: 1000,
+          pollIntervalMs: 2,
+        });
+      },
+    },
+  );
+  assert.equal(automaticallyResumedTask.taskState, "COMPLETED");
+  assert.equal(automaticSnapshotCount, 2);
+  assert(
+    plannerPrompts.every((prompt) => !prompt.includes("private-marker")),
+    "Challenge content must not be sent to the planner.",
+  );
+  let blockedSnapshotCount = 0;
+  let rateLimitWaitCount = 0;
+  const rateLimitProgress = [];
+  const blockedTask = await aiEngine.runBrowserTask(
+    "Summarize the current page",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => {
+        blockedSnapshotCount += 1;
+        return blockedSnapshotCount === 1
+          ? {
+              url: "https://limited.example/",
+              title: "Too many requests",
+              text: "Rate limit exceeded.",
+              httpStatus: 429,
+              elements: [],
+            }
+          : verifiedPage;
+      },
+      executeAction: async () => {
+        throw new Error("A rate-limited page must not reach action execution.");
+      },
+      requestHumanVerification: async (details) => {
+        rateLimitWaitCount += 1;
+        assert.equal(details.type, "rate_limit");
+      },
+      onProgress: async (event) => rateLimitProgress.push(event),
+    },
+  );
+  assert.equal(blockedTask.taskState, "COMPLETED");
+  assert.equal(rateLimitWaitCount, 1);
+  assert.equal(blockedSnapshotCount, 2);
+  assert(
+    rateLimitProgress.some(({ taskState }) => taskState === "TEMPORARILY_BLOCKED"),
+  );
+
+  const verificationAbortController = new AbortController();
+  let verificationWaitStarted;
+  const verificationWaitReady = new Promise((resolve) => {
+    verificationWaitStarted = resolve;
+  });
+  const stoppedDuringVerification = aiEngine.runBrowserTask(
+    "Read the current page",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => ({
+        url: "https://verification.example/challenge",
+        title: "Human verification",
+        text: "Confirm that you are human.",
+        elements: [],
+      }),
+      executeAction: async () => {
+        throw new Error("A paused verification task must not execute actions.");
+      },
+      requestHumanVerification: async (_details, { signal }) =>
+        await new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              const error = new Error("Browser task cancelled.");
+              error.name = "AbortError";
+              reject(error);
+            },
+            { once: true },
+          );
+          verificationWaitStarted();
+        }),
+      signal: verificationAbortController.signal,
+    },
+  );
+  await verificationWaitReady;
+  verificationAbortController.abort();
+  await assert.rejects(
+    stoppedDuringVerification,
+    (error) => error?.name === "AbortError",
+  );
+
   assert.deepEqual(aiEngine.getOllamaConfig(), {
     baseUrl: "http://127.0.0.1:11434",
     model: "qwen3.5:4b",
     keepAlive: "10m",
+    preloadEnabled: true,
     timeoutMs: 120000,
   });
   process.env.OLLAMA_ENDPOINT =
@@ -142,7 +486,6 @@ try {
   const runtimeDiagnostics = await aiEngine.getOllamaRuntimeDiagnostics();
   assert.deepEqual(runtimeEndpoints, [
     "http://127.0.0.1:11434/api/tags",
-    "http://127.0.0.1:11434/api/ps",
   ]);
   assert.equal(runtimeDiagnostics.status, "connected");
   assert.equal(runtimeDiagnostics.modelAvailable, true);
@@ -157,7 +500,11 @@ try {
     assert.equal(body.format.properties.actions.maxItems, 1);
     assert.deepEqual(
       actionSchemas.map((schema) => schema.properties.action.enum[0]),
-      ["chat", "answer", "ask_user", "navigate", "scroll", "click", "type", "select", "upload"],
+      ["chat", "answer", "ask_user", "search", "navigate", "scroll", "click", "type", "select", "upload"],
+    );
+    assert.deepEqual(
+      actionSchemas.find((schema) => schema.properties.action.enum[0] === "search").required,
+      ["action", "query"],
     );
     assert.deepEqual(
       actionSchemas.find((schema) => schema.properties.action.enum[0] === "navigate").required,
@@ -218,26 +565,18 @@ try {
     ),
   );
 
-  let navigationRepairAttempts = 0;
-  let navigationRepairPrompt = "";
-  const navigationRepairProgress = [];
+  let destinationResolutionCalls = 0;
+  const destinationResolutionProgress = [];
   globalThis.fetch = async (_url, request) => {
-    navigationRepairAttempts += 1;
-    const body = JSON.parse(request.body);
-    if (navigationRepairAttempts === 2) {
-      navigationRepairPrompt = getRequestPrompt(body);
-      return ollamaResponse({
-        action: "navigate",
-        url: "www.sample-shop.example",
-        answer: "Open the requested shop.",
-      });
-    }
-    return ollamaResponse({
-      action: "navigate",
-      answer: "Navigate to the requested shop.",
-    });
+    destinationResolutionCalls += 1;
+    assert(isDestinationNameRequest(JSON.parse(request.body)));
+    return ollamaDestinationNameResponse(
+      "Sample Shop",
+      "high",
+      "https://www.sampleshop.com/",
+    );
   };
-  const repairedNavigation = await aiEngine.planBrowserAction(
+  const namedWebsiteNavigation = await aiEngine.planBrowserAction(
     "visit the sample shop, then find a travel mug",
     {
       page: {
@@ -246,21 +585,358 @@ try {
         text: "Example page",
         elements: [],
       },
-      onProgress: async (progress) => navigationRepairProgress.push(progress),
+      onProgress: async (progress) =>
+        destinationResolutionProgress.push(progress),
     },
   );
-  assert.equal(navigationRepairAttempts, 2);
-  assert.match(navigationRepairPrompt, /Validation error to correct/);
-  assert.match(navigationRepairPrompt, /Previous invalid response/);
-  assert.doesNotMatch(navigationRepairPrompt, /amazon/i);
-  assert.deepEqual(repairedNavigation.plan, {
-    type: "navigate",
-    url: "https://www.sample-shop.example/",
-    answer: "Open the requested shop.",
-  });
-  assert(
-    navigationRepairProgress.some(({ state }) => state === "planner_retry"),
+  assert.equal(destinationResolutionCalls, 1);
+  assert.equal(namedWebsiteNavigation.plan.type, "navigate");
+  assert.equal(namedWebsiteNavigation.plan.url, "https://sampleshop.com/");
+  assert.equal(
+    namedWebsiteNavigation.plan.destinationResolution.stage,
+    "destination",
   );
+  assert(
+    destinationResolutionProgress.some(
+      ({ state }) => state === "planner_deterministic",
+    ),
+  );
+  globalThis.fetch = async (_url, request) => {
+    assert(isDestinationNameRequest(JSON.parse(request.body)));
+    return ollamaDestinationNameResponse(
+      "Sample Portal",
+      "high",
+      "https://www.sampleportal.com/",
+    );
+  };
+  const directSemanticDestination = await aiEngine.planBrowserAction(
+    "Open Sample Portal",
+    { page: { url: "https://unrelated.example/", elements: [] } },
+  );
+  assert.equal(
+    directSemanticDestination.plan.url,
+    "https://sampleportal.com/",
+  );
+  assert.equal(
+    directSemanticDestination.plan.destinationResolution.stage,
+    "destination",
+  );
+
+  globalThis.fetch = async (_url, request) => {
+    assert(isDestinationNameRequest(JSON.parse(request.body)));
+    return ollamaDestinationNameResponse(
+      "Sample Portal",
+      "high",
+      "https://sampleportal.attacker.example/",
+    );
+  };
+  const rejectedSemanticDestination = await aiEngine.planBrowserAction(
+    "Open Sample Portal",
+    { page: { url: "https://unrelated.example/", elements: [] } },
+  );
+  assert.equal(
+    rejectedSemanticDestination.plan.destinationResolution.stage,
+    "lookup",
+    "A candidate URL that does not match the canonical name must not be navigated directly.",
+  );
+  globalThis.fetch = async (_url, request) => {
+    assert(isDestinationNameRequest(JSON.parse(request.body)));
+    return ollamaDestinationNameResponse(
+      "Flipkart",
+      "high",
+      "https://www.flipkart.com/",
+    );
+  };
+  const namedDestinationFromTask = await aiEngine.planBrowserAction(
+    "Buy iPhone 18 Pro in Flipkart.",
+    {
+      page: {
+        url: "https://example.com/",
+        title: "Example Domain",
+        elements: [],
+      },
+    },
+  );
+  assert.equal(
+    namedDestinationFromTask.plan.url,
+    "https://flipkart.com/",
+  );
+  assert.equal(
+    namedDestinationFromTask.plan.destinationResolution.name,
+    "flipkart",
+  );
+  assert.equal(
+    namedDestinationFromTask.plan.destinationResolution.canonicalName,
+    "Flipkart",
+  );
+  assert.equal(
+    namedDestinationFromTask.plan.destinationResolution.stage,
+    "destination",
+  );
+
+  globalThis.fetch = async () => {
+    throw new Error("Native site search should not use the external search engine.");
+  };
+  const nativeSiteSearch = await aiEngine.planBrowserAction(
+    "Buy iPhone 18 Pro in Flipkart.",
+    {
+      page: {
+        url: "https://www.flipkart.com/",
+        title: "Flipkart",
+        elements: [
+          { id: 0, kind: "input", label: "Search for products" },
+          { id: 1, kind: "button", label: "Search" },
+        ],
+      },
+      completedActions: [
+        {
+          action: "navigate",
+          destinationUrl: "https://flipkart.com/",
+          confirmedUrl: "https://www.flipkart.com/",
+          destinationResolution: {
+            name: "flipkart",
+            canonicalName: "Flipkart",
+            stage: "destination",
+          },
+        },
+      ],
+    },
+  );
+  assert.equal(nativeSiteSearch.plan.type, "type");
+  assert.equal(nativeSiteSearch.plan.value, "iPhone 18 Pro");
+
+  const nativeSiteSearchSubmit = await aiEngine.planBrowserAction(
+    "Buy iPhone 18 Pro in Flipkart.",
+    {
+      page: {
+        url: "https://www.flipkart.com/",
+        title: "Flipkart",
+        elements: [
+          { id: 0, kind: "input", label: "Search for products" },
+          { id: 1, kind: "button", label: "Search" },
+        ],
+      },
+      completedActions: [
+        {
+          action: "type",
+          target: "Search for products",
+          value: "iPhone 18 Pro",
+          url: "https://www.flipkart.com/",
+        },
+      ],
+    },
+  );
+  assert.equal(nativeSiteSearchSubmit.plan.type, "click");
+  assert.equal(nativeSiteSearchSubmit.plan.targetId, 1);
+
+  let misspelledDestinationPrompt = "";
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    assert(isDestinationNameRequest(body));
+    misspelledDestinationPrompt = getRequestPrompt(body);
+    return ollamaDestinationNameResponse(
+      "Flipkart",
+      "high",
+      "https://www.flipkart.com/",
+    );
+  };
+  const misspelledDestination = await aiEngine.planBrowserAction(
+    "Buy iPhone 18 from Flipcart",
+    { page: { url: "https://example.com/", elements: [] } },
+  );
+  assert.equal(
+    misspelledDestination.plan.url,
+    "https://flipkart.com/",
+  );
+  assert.equal(
+    misspelledDestination.plan.destinationResolution.name,
+    "flipcart",
+  );
+  assert.equal(
+    misspelledDestination.plan.destinationResolution.canonicalName,
+    "Flipkart",
+  );
+  globalThis.fetch = async (_url, request) => {
+    assert(isDestinationNameRequest(JSON.parse(request.body)));
+    return ollamaDestinationNameResponse(
+      "Sample Portal",
+      "high",
+      "https://sampleportal.com/",
+    );
+  };
+  const unavailableNamedDestination = await aiEngine.planBrowserAction(
+    "Open Sample Portal",
+    {
+      page: { url: "https://unrelated.example/", elements: [] },
+      navigationFailures: [
+        {
+          url: "https://sampleportal.com/",
+          category: "network",
+          retryable: false,
+        },
+        {
+          url: "https://sampleportal.com/",
+          category: "network",
+          retryable: false,
+        },
+      ],
+    },
+  );
+  assert.equal(unavailableNamedDestination.plan.type, "ask_user");
+  assert.match(unavailableNamedDestination.plan.question, /couldn't reach/i);
+
+  assert.match(
+    misspelledDestinationPrompt,
+    /return its canonical public name instead of repeating the typo/i,
+  );
+  assert.match(
+    misspelledDestinationPrompt,
+    /independently of the current browser page/i,
+  );
+
+  let typoResolutionModelCalls = 0;
+  globalThis.fetch = async () => {
+    typoResolutionModelCalls += 1;
+    throw new Error("Destination lookup recovery should not call Ollama.");
+  };
+  const broaderConfiguredSearch = await aiEngine.planBrowserAction(
+    "Buy iPhone 18 from Flipcart",
+    {
+      page: {
+        url: "https://www.google.com/sorry/index",
+        title: "Sorry",
+        text: "Your search did not match any documents.",
+        elements: [],
+      },
+      searchEngineId: "google",
+      completedActions: [
+        {
+          action: "navigate",
+          destinationUrl:
+            "https://www.google.com/search?q=flipcart%20official%20website",
+          confirmedUrl:
+            "https://www.google.com/search?q=flipcart%20official%20website",
+          destinationResolution: {
+            name: "flipcart",
+            canonicalName: "Flipkart",
+            query: "Flipkart official website",
+            stage: "lookup",
+            semanticResolved: true,
+          },
+        },
+      ],
+    },
+  );
+  assert.equal(
+    broaderConfiguredSearch.plan.url,
+    "https://www.google.com/search?q=Flipkart",
+  );
+  assert.equal(typoResolutionModelCalls, 0);
+
+  const fuzzyDestinationMatch = await aiEngine.planBrowserAction(
+    "Buy iPhone 18 from Flipcart",
+    {
+      page: {
+        url: "https://www.google.com/search?q=Flipkart",
+        title: "Search results",
+        elements: [
+          {
+            id: 0,
+            kind: "link",
+            label: "Flipkart Online Shopping",
+            href: "https://www.flipkart.com/",
+          },
+          {
+            id: 1,
+            kind: "link",
+            label: "Example result",
+            href: "https://example.com/",
+          },
+        ],
+      },
+      completedActions: [
+        {
+          action: "navigate",
+          destinationUrl:
+            "https://www.google.com/search?q=flipcart%20official%20website",
+          confirmedUrl:
+            "https://www.google.com/search?q=flipcart%20official%20website",
+          destinationResolution: {
+            name: "flipcart",
+            canonicalName: "Flipkart",
+            query: "Flipkart official website",
+            stage: "lookup",
+            semanticResolved: true,
+          },
+        },
+        {
+          action: "navigate",
+          destinationUrl: "https://www.google.com/search?q=Flipkart",
+          confirmedUrl: "https://www.google.com/search?q=Flipkart",
+          destinationResolution: {
+            name: "flipcart",
+            canonicalName: "Flipkart",
+            query: "Flipkart",
+            stage: "lookup",
+            semanticResolved: true,
+            semanticRetry: true,
+          },
+        },
+      ],
+    },
+  );
+  assert.equal(fuzzyDestinationMatch.plan.url, "https://www.flipkart.com/");
+  assert.equal(
+    fuzzyDestinationMatch.plan.destinationResolution.stage,
+    "destination",
+  );
+  assert.equal(typoResolutionModelCalls, 0);
+
+  let ambiguousFuzzyPlannerCalls = 0;
+  globalThis.fetch = async (_url, request) => {
+    ambiguousFuzzyPlannerCalls += 1;
+    assert(!isDestinationNameRequest(JSON.parse(request.body)));
+    return ollamaChatResponse({
+      action: "ask_user",
+      question: "Which matching destination do you mean?",
+    });
+  };
+  const nearMatchDestinationReview = await aiEngine.planBrowserAction(
+    "Open Flipcart",
+    {
+      page: {
+        url: "https://www.google.com/search?q=Flipkart%20official%20website",
+        title: "Search results",
+        elements: [
+          {
+            id: 0,
+            kind: "link",
+            label: "Flipkard",
+            href: "https://flipkard.example/",
+          },
+        ],
+      },
+      completedActions: [
+        {
+          action: "navigate",
+          destinationUrl:
+            "https://www.google.com/search?q=Flipkart%20official%20website",
+          confirmedUrl:
+            "https://www.google.com/search?q=Flipkart%20official%20website",
+          destinationResolution: {
+            name: "flipcart",
+            canonicalName: "Flipkart",
+            query: "Flipkart official website",
+            stage: "lookup",
+            semanticResolved: true,
+          },
+        },
+      ],
+    },
+  );
+  assert.equal(nearMatchDestinationReview.plan.type, "ask_user");
+  assert.equal(ambiguousFuzzyPlannerCalls, 1);
+  assert.equal(typoResolutionModelCalls, 0);
 
   const deterministicProgress = [];
   globalThis.fetch = async () => {
@@ -283,6 +959,300 @@ try {
       ({ state }) => state === "planner_deterministic",
     ),
   );
+
+  const protocolLessNavigation = await aiEngine.planBrowserAction(
+    "Go to docs.example.test/guide",
+    { page: { url: "https://unrelated.example/", elements: [] } },
+  );
+  assert.equal(
+    protocolLessNavigation.plan.url,
+    "https://docs.example.test/guide",
+  );
+  assert.equal(protocolLessNavigation.model, "qwen3.5:4b");
+
+  globalThis.fetch = async (_url, request) => {
+    assert(isDestinationNameRequest(JSON.parse(request.body)));
+    return ollamaDestinationNameResponse("Northstar");
+  };
+  const configuredSearchNavigation = await aiEngine.planBrowserAction(
+    "Open Northstar",
+    {
+      page: { url: "https://unrelated.example/", elements: [] },
+      searchEngineId: "duckduckgo",
+    },
+  );
+  assert.equal(
+    configuredSearchNavigation.plan.url,
+    "https://duckduckgo.com/?q=Northstar%20official%20website",
+  );
+
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    assert(
+      body.format?.properties?.actions?.items?.oneOf?.some(
+        (schema) => schema.properties.action.enum[0] === "search",
+      ),
+      "The planner schema should expose search-engine discovery without requiring a URL.",
+    );
+    return ollamaChatResponse({
+      action: "search",
+      query: "compare public guidance for native plant care",
+    });
+  };
+  const discoveredSearchNavigation = await aiEngine.planBrowserAction(
+    "Compare public guidance for native plant care",
+    {
+      page: {
+        url: "https://unrelated.example/",
+        title: "Unrelated page",
+        text: "This page is unrelated to the request.",
+        elements: [],
+      },
+      searchEngineId: "bing",
+    },
+  );
+  assert.equal(discoveredSearchNavigation.plan.type, "navigate");
+  assert.equal(
+    discoveredSearchNavigation.plan.url,
+    "https://www.bing.com/search?q=compare%20public%20guidance%20for%20native%20plant%20care",
+  );
+  assert.equal(
+    discoveredSearchNavigation.plan.searchQuery,
+    "compare public guidance for native plant care",
+  );
+
+  globalThis.fetch = async () =>
+    ollamaChatResponse({
+      action: "ask_user",
+      question: "What website URL would you like me to use?",
+    });
+  const missingUrlDiscovery = await aiEngine.planBrowserAction(
+    "Research public guidance on maintaining native plants",
+    {
+      page: {
+        url: "https://unrelated.example/",
+        title: "Unrelated page",
+        text: "No information relevant to the request.",
+        elements: [],
+      },
+      searchEngineId: "duckduckgo",
+    },
+  );
+  assert.equal(
+    missingUrlDiscovery.plan.url,
+    "https://duckduckgo.com/?q=Research%20public%20guidance%20on%20maintaining%20native%20plants",
+    "A clear research task should use the configured search engine instead of asking the user for a URL.",
+  );
+
+  let discoveredTaskPage = {
+    url: "https://unrelated.example/",
+    title: "Unrelated page",
+    text: "No relevant information is visible.",
+    elements: [],
+  };
+  const discoveredTaskPrompts = [];
+  let discoveredTaskPlannerCalls = 0;
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    const prompt = getRequestPrompt(body);
+    discoveredTaskPrompts.push(prompt);
+    if (isTaskVerificationRequest(body)) {
+      assert.match(prompt, /City bicycle services search results/);
+      return ollamaChatResponse(
+        completedTaskVerification("City bicycle services search results"),
+      );
+    }
+    discoveredTaskPlannerCalls += 1;
+    return ollamaChatResponse(
+      discoveredTaskPlannerCalls === 1
+        ? {
+            action: "search",
+            query: "city bicycle services information",
+          }
+        : {
+            action: "answer",
+            answer: "The observed page contains city bicycle services results.",
+          },
+    );
+  };
+  const discoveredTask = await aiEngine.runBrowserTask(
+    "Find public information about city bicycle services",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => structuredClone(discoveredTaskPage),
+      executeAction: async ({ plan }) => {
+        assert.equal(plan.type, "navigate");
+        discoveredTaskPage = {
+          url: plan.url,
+          title: "Search results",
+          text: "City bicycle services search results",
+          elements: [
+            {
+              id: 0,
+              kind: "link",
+              label: "City bicycle services information",
+              href: "https://city.example/bicycle-services",
+            },
+          ],
+        };
+        return {
+          success: true,
+          description: "Opened the configured search results.",
+        };
+      },
+    },
+  );
+  assert.equal(discoveredTask.taskState, "COMPLETED");
+  assert.equal(discoveredTask.actions.length, 1);
+  assert.equal(
+    discoveredTask.actions[0].confirmedUrl,
+    "https://www.google.com/search?q=city%20bicycle%20services%20information",
+  );
+  assert(
+    discoveredTaskPrompts.some((prompt) =>
+      prompt.includes("City bicycle services search results"),
+    ),
+    "The planner and verifier should receive fresh evidence after search navigation.",
+  );
+
+  let ambiguousDestinationCalls = 0;
+  let ambiguousDestinationPrompt = "";
+  globalThis.fetch = async (_url, request) => {
+    ambiguousDestinationCalls += 1;
+    ambiguousDestinationPrompt = getRequestPrompt(JSON.parse(request.body));
+    return ollamaChatResponse({
+      action: "ask_user",
+      question: "Which Northstar result do you mean?",
+    });
+  };
+  const ambiguousDestination = await aiEngine.planBrowserAction(
+    "Open Northstar",
+    {
+      page: {
+        url: "https://www.google.com/search?q=northstar%20official%20website",
+        title: "Northstar official website - Search",
+        text: "Several unrelated organizations use the Northstar name.",
+        elements: [
+          { id: 0, kind: "link", label: "Northstar Health", href: "https://health.example/" },
+          { id: 1, kind: "link", label: "Northstar Software", href: "https://software.example/" },
+        ],
+      },
+      completedActions: [
+        {
+          action: "navigate",
+          destinationUrl:
+            "https://www.google.com/search?q=northstar%20official%20website",
+          confirmedUrl:
+            "https://www.google.com/search?q=northstar%20official%20website",
+          destinationResolution: {
+            name: "northstar",
+            query: "northstar official website",
+            stage: "lookup",
+          },
+        },
+      ],
+    },
+  );
+  assert.equal(ambiguousDestinationCalls, 1);
+  assert.equal(ambiguousDestination.plan.type, "ask_user");
+  assert.match(ambiguousDestinationPrompt, /User request:\s+Open Northstar/);
+  assert.match(ambiguousDestinationPrompt, /Northstar Health/);
+  assert.match(ambiguousDestinationPrompt, /Northstar Software/);
+
+  let hallucinatedDestinationAttempts = 0;
+  let hallucinatedDestinationPrompt = "";
+  globalThis.fetch = async (_url, request) => {
+    hallucinatedDestinationAttempts += 1;
+    if (hallucinatedDestinationAttempts === 2) {
+      hallucinatedDestinationPrompt = getRequestPrompt(JSON.parse(request.body));
+    }
+    return ollamaResponse(
+      hallucinatedDestinationAttempts === 1
+        ? {
+            action: "navigate",
+            url: "https://not-listed.example/",
+            answer: "Open the matching result.",
+          }
+        : {
+            action: "ask_user",
+            question: "Which visible Northstar result do you mean?",
+          },
+    );
+  };
+  const hallucinatedDestination = await aiEngine.planBrowserAction(
+    "Open Northstar",
+    {
+      page: {
+        url: "https://search-proxy.example/results?q=northstar",
+        title: "Search results",
+        elements: [
+          {
+            id: 0,
+            kind: "link",
+            label: "Other result",
+            href: "https://other.example/",
+          },
+        ],
+      },
+      completedActions: [
+        {
+          action: "navigate",
+          destinationUrl:
+            "https://www.google.com/search?q=northstar%20official%20website",
+          confirmedUrl:
+            "https://www.google.com/search?q=northstar%20official%20website",
+          destinationResolution: {
+            name: "northstar",
+            query: "northstar official website",
+            stage: "lookup",
+          },
+        },
+      ],
+    },
+  );
+  assert.equal(hallucinatedDestinationAttempts, 2);
+  assert.equal(hallucinatedDestination.plan.type, "ask_user");
+  assert.match(hallucinatedDestinationPrompt, /visible search-result link/);
+  assert.match(hallucinatedDestinationPrompt, /Task: Open Northstar/);
+
+  globalThis.fetch = async () => {
+    throw new Error("An invalid URL should not call Ollama.");
+  };
+  const invalidUrlNavigation = await aiEngine.planBrowserAction(
+    "Open https://",
+    { page: { url: "https://unrelated.example/", elements: [] } },
+  );
+  assert.equal(invalidUrlNavigation.plan.type, "ask_user");
+
+  globalThis.fetch = async (_url, request) =>
+    ollamaResponse({
+      action: "scroll",
+      direction: "down",
+      pixels: 300,
+      answer: "Continue on the current page.",
+    });
+  const continueCurrentPage = await aiEngine.planBrowserAction(
+    "Continue on this website and review the page",
+    {
+      page: {
+        url: "https://unrelated.example/",
+        title: "Current application",
+        elements: [],
+      },
+    },
+  );
+  assert.equal(continueCurrentPage.plan.type, "scroll");
+  const noDestination = await aiEngine.planBrowserAction(
+    "Review the visible page",
+    {
+      page: {
+        url: "https://unrelated.example/",
+        title: "Current application",
+        elements: [],
+      },
+    },
+  );
+  assert.equal(noDestination.plan.type, "scroll");
 
   globalThis.fetch = async () => {
     throw new Error("A completed search entry should not need another model call.");
@@ -887,6 +1857,7 @@ try {
   };
   const taskExecutions = [];
   const taskProgress = [];
+  let successfulDomClickCaptureCount = 0;
   const task = await aiEngine.runBrowserTask("Add the item to the cart", {
     getRuntimeDiagnostics: healthyRuntimeDiagnostics,
     getPageSnapshot: async () => ({
@@ -899,6 +1870,13 @@ try {
       taskPageText = "Added to cart.";
       return { success: true, description: "Added to cart." };
     },
+    captureVisualClickEvidence: async () => {
+      successfulDomClickCaptureCount += 1;
+      throw new Error("Visual recovery must not run after a successful DOM click.");
+    },
+    clickVisualCoordinates: async () => {
+      throw new Error("Visual coordinates must not be used after a successful DOM click.");
+    },
     onProgress: async (progress) => taskProgress.push(progress),
   });
   assert.equal(task.success, true);
@@ -906,6 +1884,8 @@ try {
   assert.equal(task.reply, "The item is in your cart.");
   assert.equal(taskExecutions[0].plan.type, "click");
   assert.equal(taskExecutions[0].target.label, "Add to cart");
+  assert.equal(taskExecutions[0].interactionStrategy, "dom");
+  assert.equal(successfulDomClickCaptureCount, 0);
   assert.equal(task.actions[0].result, "Added to cart.");
   assert.deepEqual(
     taskProgress
@@ -944,6 +1924,379 @@ try {
       ({ elapsedMs }) => Number.isFinite(elapsedMs) && elapsedMs >= 0,
     ),
   );
+
+  let visualClickPlanIndex = 0;
+  let visualDomAttempts = 0;
+  let visualCaptureCount = 0;
+  let visualSnapshotCount = 0;
+  let visualClickCoordinates = null;
+  let visualCaptureAfterThreeFailures = false;
+  let visualTargetModelCalls = 0;
+  const visualInteractionMethods = [];
+  const visualInteractionTargets = [];
+  let visualPageText = "The menu is closed.";
+  const visualClickProgress = [];
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      return ollamaChatResponse(
+        completedTaskVerification("The menu is open."),
+      );
+    }
+    if (body.format?.properties?.found) {
+      visualTargetModelCalls += 1;
+      return ollamaChatResponse({
+        found: true,
+        confidence: 0.96,
+        x: 100,
+        y: 50,
+        width: 100,
+        height: 40,
+      });
+    }
+    if (
+      body.format?.properties?.success &&
+      body.format?.properties?.evidence
+    ) {
+      return ollamaChatResponse({
+        success: true,
+        confidence: 0.94,
+        evidence: "The navigation menu is visibly open.",
+      });
+    }
+    const response = visualClickPlanIndex++ === 0
+      ? { action: "click", targetId: 0, answer: "Open the navigation menu." }
+      : { action: "answer", answer: "The navigation menu is open." };
+    return ollamaResponse(response);
+  };
+  const visualClickTask = await aiEngine.runBrowserTask(
+    "Open the navigation menu",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => {
+        visualSnapshotCount += 1;
+        return {
+          url: "https://example.test/",
+          title: "Example",
+          text: visualPageText,
+          hasSensitiveControl: false,
+          hasSensitivePaymentControl: false,
+          elements: [
+            {
+              id: 0,
+              ref: `e${visualSnapshotCount}`,
+              kind: "button",
+              label: "Open menu",
+            },
+          ],
+        };
+      },
+      executeAction: async ({ interactionStrategy, target }) => {
+        visualDomAttempts += 1;
+        visualInteractionMethods.push(interactionStrategy);
+        visualInteractionTargets.push(target.ref);
+        throw new Error("The DOM click target could not be activated.");
+      },
+      captureVisualClickEvidence: async () => {
+        visualCaptureCount += 1;
+        visualCaptureAfterThreeFailures ||= visualDomAttempts === 3;
+        return {
+          screenshotDataUrl: `data:image/jpeg;base64,${visualCaptureCount === 1 ? "QUJD" : "REVG"}`,
+          imageWidth: 1000,
+          imageHeight: 500,
+          lineCount: 1,
+          lines: [
+            {
+              text: "Open menu",
+              confidence: 95,
+              bbox: { x0: 100, y0: 50, x1: 200, y1: 90 },
+              words: [
+                {
+                  text: "Open",
+                  confidence: 96,
+                  bbox: { x0: 100, y0: 50, x1: 140, y1: 90 },
+                },
+                {
+                  text: "menu",
+                  confidence: 94,
+                  bbox: { x0: 145, y0: 50, x1: 200, y1: 90 },
+                },
+              ],
+            },
+          ],
+          url: "https://example.test/",
+          viewport: { width: 500, height: 250 },
+          scrollPosition: { x: 0, y: 0 },
+          devicePixelRatio: 2,
+          capturedAt: Date.now(),
+          ocrDurationMs: 8,
+        };
+      },
+      clickVisualCoordinates: async (coordinates) => {
+        visualClickCoordinates = coordinates;
+        visualPageText = "The menu is open.";
+        return { success: true, description: "Clicked the visual target." };
+      },
+      onProgress: async (progress) => visualClickProgress.push(progress),
+    },
+  );
+  assert.equal(visualClickTask.success, true);
+  assert.equal(visualDomAttempts, 3);
+  assert.equal(visualCaptureCount, 2);
+  assert.equal(visualCaptureAfterThreeFailures, true);
+  assert.deepEqual(visualInteractionMethods, ["dom", "dom", "accessibility"]);
+  assert.equal(new Set(visualInteractionTargets).size, 3);
+  assert.equal(visualTargetModelCalls, 0);
+  assert.equal(visualClickCoordinates.x, 75);
+  assert.equal(visualClickCoordinates.y, 35);
+  assert.deepEqual(visualClickCoordinates.expectedTarget, {
+    kind: "button",
+    label: "Open menu",
+  });
+  const visualActionIds = new Set(
+    visualClickProgress
+      .filter(({ state }) => state === "visual_click_dom_attempt")
+      .map(({ actionId }) => actionId),
+  );
+  assert.equal(visualActionIds.size, 1);
+  assert(
+    visualClickProgress.some(
+      ({ state, ocrDurationMs, screenshotCapturedAt }) =>
+        state === "visual_click_screenshot" &&
+        ocrDurationMs === 8 &&
+        Number.isFinite(screenshotCapturedAt),
+    ),
+  );
+  assert(
+    visualClickProgress.some(
+      ({ state, detectedText, boundingBox, selectedStrategy }) =>
+        state === "visual_click_target" &&
+        detectedText?.toLowerCase() === "open menu" &&
+        boundingBox?.x === 100 &&
+        selectedStrategy === "ocr-coordinate",
+    ),
+  );
+  assert(
+    visualClickProgress.some(
+      ({ state, attempt }) =>
+        state === "visual_click_dom_attempt" && attempt === 3,
+    ),
+  );
+  assert(
+    visualClickProgress.some(
+      ({ state, success }) =>
+        state === "visual_click_verification" && success === true,
+    ),
+  );
+
+  let visualTypePlanIndex = 0;
+  let visualTypeAttempts = 0;
+  let visualTypeCaptureCount = 0;
+  let visualTypePageText = "The search field is empty.";
+  let visuallyEnteredText = "";
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      return ollamaChatResponse(
+        completedTaskVerification(
+          "Search products: recovery query",
+          "The search query is entered.",
+        ),
+      );
+    }
+    if (body.format?.properties?.success && body.format?.properties?.evidence) {
+      return ollamaChatResponse({
+        success: true,
+        confidence: 0.93,
+        evidence: "The requested query is visible in the search field.",
+      });
+    }
+    const response =
+      visualTypePlanIndex++ === 0
+        ? {
+            action: "type",
+            targetId: 0,
+            value: "recovery query",
+            answer: "Enter the requested query.",
+          }
+        : { action: "answer", answer: "The query is entered." };
+    return ollamaResponse(response);
+  };
+  const visualTypeProgress = [];
+  const visualTypeTask = await aiEngine.runBrowserTask(
+    "Search for recovery query",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => ({
+        url: "https://example.test/search",
+        title: "Search",
+        text: visualTypePageText,
+        hasSensitiveControl: false,
+        hasSensitivePaymentControl: false,
+        elements: [
+          { id: 0, ref: "e1", kind: "input", label: "Search products" },
+        ],
+      }),
+      executeAction: async () => {
+        visualTypeAttempts += 1;
+        throw new Error("The search field could not be interacted with.");
+      },
+      captureVisualClickEvidence: async () => {
+        visualTypeCaptureCount += 1;
+        return {
+          screenshotDataUrl: `data:image/jpeg;base64,${visualTypeCaptureCount === 1 ? "QUJD" : "REVG"}`,
+          imageWidth: 400,
+          imageHeight: 200,
+          lineCount: 1,
+          lines: [
+            {
+              text: "Search products",
+              confidence: 96,
+              bbox: { x0: 30, y0: 40, x1: 180, y1: 80 },
+              words: [
+                {
+                  text: "Search",
+                  confidence: 96,
+                  bbox: { x0: 30, y0: 40, x1: 95, y1: 80 },
+                },
+                {
+                  text: "products",
+                  confidence: 96,
+                  bbox: { x0: 100, y0: 40, x1: 180, y1: 80 },
+                },
+              ],
+            },
+          ],
+          url: "https://example.test/search",
+          viewport: { width: 400, height: 200 },
+          scrollPosition: { x: 0, y: 0 },
+          devicePixelRatio: 1,
+          capturedAt: Date.now(),
+          ocrDurationMs: 5,
+        };
+      },
+      clickVisualCoordinates: async ({ expectedTarget }) => {
+        assert.deepEqual(expectedTarget, {
+          kind: "input",
+          label: "Search products",
+        });
+        return { success: true };
+      },
+      typeVisualText: async ({ text }) => {
+        visuallyEnteredText = text;
+        visualTypePageText = `Search products: ${text}`;
+        return { success: true, description: "Entered recovery text." };
+      },
+      onProgress: async (progress) => visualTypeProgress.push(progress),
+    },
+  );
+  assert.equal(visualTypeTask.success, true);
+  assert.equal(visualTypeAttempts, 3);
+  assert.equal(visualTypeCaptureCount, 2);
+  assert.equal(visuallyEnteredText, "recovery query");
+  assert(
+    visualTypeProgress.some(
+      ({ state, success }) =>
+        state === "visual_type_verification" && success === true,
+    ),
+  );
+
+  process.env.BROWSER_INTERACTION_RETRY_LIMIT = "2";
+  let ambiguousDomAttempts = 0;
+  let ambiguousCoordinateClicks = 0;
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (body.format?.properties?.found) {
+      return ollamaChatResponse({
+        found: false,
+        confidence: 0.42,
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+      });
+    }
+    return ollamaResponse({
+      action: "click",
+      targetId: 0,
+      answer: "Open the navigation menu.",
+    });
+  };
+  const ambiguousVisualClick = await aiEngine.runBrowserTask(
+    "Open the navigation menu",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => ({
+        url: "https://example.test/",
+        title: "Example",
+        text: "The menu is closed.",
+        hasSensitiveControl: false,
+        elements: [
+          { id: 0, ref: "e1", kind: "button", label: "Open menu" },
+        ],
+      }),
+      executeAction: async ({ interactionStrategy }) => {
+        ambiguousDomAttempts += 1;
+        assert.notEqual(interactionStrategy, "accessibility");
+        throw new Error("The DOM click target could not be activated.");
+      },
+      captureVisualClickEvidence: async () => ({
+        screenshotDataUrl: "data:image/jpeg;base64,QUJD",
+        imageWidth: 1000,
+        imageHeight: 500,
+        lineCount: 2,
+        lines: [
+          {
+            text: "Open menu",
+            confidence: 96,
+            bbox: { x0: 100, y0: 50, x1: 200, y1: 90 },
+            words: [
+              {
+                text: "Open",
+                confidence: 96,
+                bbox: { x0: 100, y0: 50, x1: 140, y1: 90 },
+              },
+              {
+                text: "menu",
+                confidence: 96,
+                bbox: { x0: 145, y0: 50, x1: 200, y1: 90 },
+              },
+            ],
+          },
+          {
+            text: "Open menu",
+            confidence: 95,
+            bbox: { x0: 300, y0: 50, x1: 400, y1: 90 },
+            words: [
+              {
+                text: "Open",
+                confidence: 95,
+                bbox: { x0: 300, y0: 50, x1: 340, y1: 90 },
+              },
+              {
+                text: "menu",
+                confidence: 95,
+                bbox: { x0: 345, y0: 50, x1: 400, y1: 90 },
+              },
+            ],
+          },
+        ],
+        url: "https://example.test/",
+        viewport: { width: 500, height: 250 },
+        scrollPosition: { x: 0, y: 0 },
+        devicePixelRatio: 2,
+        capturedAt: Date.now(),
+      }),
+      clickVisualCoordinates: async () => {
+        ambiguousCoordinateClicks += 1;
+        return { success: true };
+      },
+    },
+  );
+  delete process.env.BROWSER_INTERACTION_RETRY_LIMIT;
+  assert.equal(ambiguousVisualClick.taskState, "NEEDS_USER_INPUT");
+  assert.equal(ambiguousDomAttempts, 2);
+  assert.equal(ambiguousCoordinateClicks, 0);
 
   let greetingVerificationCalls = 0;
   let greetingActionCalls = 0;
@@ -1313,6 +2666,236 @@ try {
     /snapshot service is unavailable/i,
   );
 
+  let routePage = {
+    url: "https://unrelated.example/",
+    title: "Example Domain",
+    text: "Example Domain",
+    elements: [],
+  };
+  const routeActions = [];
+  const routeProgress = [];
+  let routePlannerCalls = 0;
+  globalThis.fetch = async (_url, request) => {
+    routePlannerCalls += 1;
+    assert(isDestinationNameRequest(JSON.parse(request.body)));
+    return ollamaDestinationNameResponse("Northstar");
+  };
+  const resolvedAndOpenedSite = await aiEngine.runBrowserTask(
+    "Open Northstar",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => structuredClone(routePage),
+      executeAction: async ({ plan }) => {
+        if (plan.type !== "navigate") {
+          throw new Error(`Unexpected route action: ${plan.type}`);
+        }
+        routeActions.push(plan.url);
+        if (plan.url.includes("/search?")) {
+          routePage = {
+            url: plan.url,
+            title: "Northstar official website - Search",
+            text: "Northstar official website",
+            elements: [
+              {
+                id: 0,
+                ref: "e1",
+                kind: "link",
+                label: "Northstar Official Website",
+                href: "https://northstar.example/",
+              },
+              {
+                id: 1,
+                ref: "e2",
+                kind: "link",
+                label: "Northstar Official Website",
+                href: "https://www.northstar.example/",
+              },
+            ],
+          };
+        } else {
+          routePage = {
+            url: plan.url,
+            title: "Northstar",
+            text: "Northstar official home page",
+            elements: [],
+          };
+        }
+        return { success: true, description: "Navigation completed." };
+      },
+      onProgress: async (progress) => routeProgress.push(progress),
+    },
+  );
+  assert.equal(resolvedAndOpenedSite.taskState, "COMPLETED");
+  assert.equal(routePlannerCalls, 1);
+  assert.equal(routeActions.length, 2);
+  assert.match(routeActions[0], /Northstar%20official%20website/);
+  assert.equal(routeActions[1], "https://northstar.example/");
+  assert.equal(
+    resolvedAndOpenedSite.actions.at(-1).confirmedUrl,
+    "https://northstar.example/",
+  );
+  globalThis.fetch = async () => {
+    throw new Error("A validated destination cache hit must not call Ollama.");
+  };
+  const cachedDestinationPlan = await aiEngine.planBrowserAction(
+    "Open Northstar",
+    { page: { url: "https://unrelated.example/", elements: [] } },
+  );
+  assert.equal(cachedDestinationPlan.plan.url, "https://northstar.example/");
+  assert.equal(
+    cachedDestinationPlan.plan.destinationResolution.stage,
+    "destination",
+  );
+  assert(
+    routeProgress.some(
+      ({ state, purpose }) =>
+        state === "trace" && purpose === "destination_name_resolution",
+    ),
+  );
+
+  let typoRoutePage = {
+    url: "https://example.com/",
+    title: "Example Domain",
+    elements: [],
+  };
+  const typoRouteActions = [];
+  let typoRoutePlannerCalls = 0;
+  globalThis.fetch = async () => {
+    typoRoutePlannerCalls += 1;
+    return ollamaDestinationNameResponse("Flipkart");
+  };
+  const resolvedTypoWebsite = await aiEngine.runBrowserTask("Open Flipcart", {
+    getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+    getPageSnapshot: async () => structuredClone(typoRoutePage),
+    executeAction: async ({ plan }) => {
+      assert.equal(plan.type, "navigate");
+      typoRouteActions.push(plan.url);
+      if (plan.url.includes("google.com/search?")) {
+        typoRoutePage = {
+          url: plan.url,
+          title: "Flipkart Online Shopping",
+          text: "Flipkart official website",
+          elements: [
+            {
+              id: 0,
+              kind: "link",
+              label: "Flipkart Online Shopping",
+              href: "https://www.flipkart.com/",
+            },
+          ],
+        };
+      } else {
+        typoRoutePage = {
+          url: plan.url,
+          title: "Flipkart",
+          text: "Flipkart home page",
+          elements: [],
+        };
+      }
+      return { success: true, description: "Navigation completed." };
+    },
+  });
+  assert.equal(resolvedTypoWebsite.taskState, "COMPLETED");
+  assert.equal(typoRoutePlannerCalls, 1);
+  assert.equal(typoRouteActions.length, 2);
+  assert.equal(
+    typoRouteActions[0],
+    "https://www.google.com/search?q=Flipkart%20official%20website",
+  );
+  assert.equal(typoRouteActions[1], "https://www.flipkart.com/");
+  globalThis.fetch = async () => {
+    throw new Error("A semantically validated typo alias must use the cache.");
+  };
+  const cachedTypoResolution = await aiEngine.planBrowserAction(
+    "Open Flipcart",
+    { page: { url: "https://unrelated.example/", elements: [] } },
+  );
+  assert.equal(cachedTypoResolution.plan.url, "https://www.flipkart.com/");
+  assert.equal(
+    cachedTypoResolution.plan.destinationResolution.canonicalName,
+    "Flipkart",
+  );
+
+  let failedNavigationPage = {
+    url: "https://unrelated.example/",
+    title: "Example Domain",
+    text: "Example Domain",
+    elements: [],
+  };
+  let failedNavigationAttempts = 0;
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      return ollamaChatResponse(
+        completedTaskVerification("Unrelated page", "Task unexpectedly completed."),
+      );
+    }
+    throw new Error("The failed navigation is recovered deterministically.");
+  };
+  const failedNavigation = await aiEngine.runBrowserTask(
+    "Open https://unavailable.example/",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => structuredClone(failedNavigationPage),
+      executeAction: async () => {
+        failedNavigationAttempts += 1;
+        throw new Error("net::ERR_NAME_NOT_RESOLVED");
+      },
+    },
+  );
+  assert.equal(failedNavigation.taskState, "NEEDS_USER_INPUT");
+  assert.equal(failedNavigationAttempts, 2);
+  assert.match(failedNavigation.reply, /navigation failed \(network\)/i);
+  assert.equal(failedNavigation.actions.length, 0);
+
+  let redirectedPage = {
+    url: "https://unrelated.example/",
+    title: "Example Domain",
+    text: "Example Domain",
+    elements: [],
+  };
+  let redirectNavigationCount = 0;
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      return ollamaChatResponse(
+        completedTaskVerification(
+          "Redirected destination title",
+          "The redirected destination was inspected.",
+        ),
+      );
+    }
+    return ollamaResponse({
+      action: "answer",
+      answer: "The destination redirected to its current page.",
+    });
+  };
+  const redirectedNavigation = await aiEngine.runBrowserTask(
+    "Read the title after opening https://requested.example/start",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => structuredClone(redirectedPage),
+      executeAction: async ({ plan }) => {
+        assert.equal(plan.type, "navigate");
+        redirectNavigationCount += 1;
+        redirectedPage = {
+          url: "https://www.requested.example/home",
+          title: "Redirected destination",
+          text: "Redirected destination title",
+          elements: [],
+        };
+        return { success: true, description: "Navigation completed." };
+      },
+    },
+  );
+  assert.equal(redirectedNavigation.taskState, "COMPLETED");
+  assert.equal(redirectNavigationCount, 1);
+  assert.equal(redirectedNavigation.page.url, "https://www.requested.example/home");
+  assert.equal(
+    redirectedNavigation.actions[0].confirmedUrl,
+    "https://www.requested.example/home",
+  );
+
   const navigationScenario = await runAnswerScenario(
     "Open https://example.test/help",
     {
@@ -1414,6 +2997,7 @@ try {
     "The configured policy may permit non-financial external commitments.",
   );
   let sendActionExecutions = 0;
+  let sendApprovalRequests = 0;
   const approvalProgress = [];
   globalThis.fetch = async () =>
     ollamaResponse({
@@ -1436,17 +3020,21 @@ try {
         return { success: true };
       },
       requestPaymentApproval: async (details) => {
+        sendApprovalRequests += 1;
         assert.equal(details.action, "Send");
         return false;
       },
+      actionRiskPolicy: { requireApprovalForExternalCommitments: false },
       onProgress: async (event) => approvalProgress.push(event),
     },
   );
-  assert.equal(declinedEmailSend.taskState, "NEEDS_USER_INPUT");
+  assert.equal(declinedEmailSend.taskState, "READY_FOR_USER_ACTION");
   assert.equal(sendActionExecutions, 0);
+  assert.equal(sendApprovalRequests, 0);
   assert(
-    approvalProgress.some(({ state }) => state === "waiting_for_user_approval"),
+    approvalProgress.some(({ state }) => state === "ready_for_user_action"),
   );
+  assert.match(declinedEmailSend.reply, /stopped before the final consequential action/i);
 
   let expiredApprovalExecutions = 0;
   globalThis.fetch = async () =>
@@ -1472,9 +3060,7 @@ try {
       },
     },
   );
-  assert.equal(expiredApprovalTask.taskState, "NEEDS_USER_INPUT");
-  assert.equal(expiredApprovalTask.approvalExpired, true);
-  assert.equal(expiredApprovalTask.approvalDeclined, false);
+  assert.equal(expiredApprovalTask.taskState, "READY_FOR_USER_ACTION");
   assert.equal(expiredApprovalExecutions, 0);
 
   let uploadPrompt = "";
@@ -1514,8 +3100,8 @@ try {
       },
     },
   );
-  assert.equal(declinedUpload.taskState, "NEEDS_USER_INPUT");
-  assert.equal(uploadSelections, 1);
+  assert.equal(declinedUpload.taskState, "READY_FOR_USER_ACTION");
+  assert.equal(uploadSelections, 0);
   assert.equal(uploadExecutions, 0);
   assert.doesNotMatch(uploadPrompt, /private-report\.pdf|C:\\Users/);
 
@@ -1933,11 +3519,14 @@ try {
       },
     },
   );
-  assert.equal(ambiguousActionTask.taskState, "COMPLETED");
-  assert.equal(ambiguousActionTask.actionOutcomeUncertain, true);
-  assert.equal(ambiguousActionExecutions, 1, "An ambiguous submit must never be repeated.");
-  assert.match(ambiguousActionPrompt, /Ambiguous browser action/);
-  assert.match(ambiguousActionPrompt, /"retried":false/);
+  assert.equal(ambiguousActionTask.taskState, "READY_FOR_USER_ACTION");
+  assert.equal(ambiguousActionTask.actionOutcomeUncertain, undefined);
+  assert.equal(
+    ambiguousActionExecutions,
+    0,
+    "A final submission must be left to the user without attempting or retrying it.",
+  );
+  assert.equal(ambiguousActionPrompt, "");
 
   const paymentPage = {
     url: "https://shop.example/checkout/payment",
@@ -1972,37 +3561,6 @@ try {
     "",
     "Do not present an unrelated price as the payment amount.",
   );
-  const runApprovalSnapshotScenario = async (approvalText) => {
-    let currentPage = paymentPage;
-    let actionExecutions = 0;
-    const approvals = [];
-    globalThis.fetch = async (_url, request) => {
-      const body = JSON.parse(request.body);
-      return isTaskVerificationRequest(body)
-        ? ollamaResponse(
-            completedTaskVerification("Order confirmed. Thank you for your order."),
-          )
-        : ollamaResponse(paymentPlan);
-    };
-    const result = await aiEngine.runBrowserTask("Buy this item", {
-      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
-      getPageSnapshot: async () => currentPage,
-      requestPaymentApproval: async (details) => {
-        approvals.push(details);
-        currentPage = { ...paymentPage, text: approvalText };
-        return approvals.length === 1;
-      },
-      executeAction: async () => {
-        actionExecutions += 1;
-        currentPage = {
-          ...paymentPage,
-          text: "Order confirmed. Thank you for your order.",
-        };
-        return { success: true, description: "Payment submitted." };
-      },
-    });
-    return { result, actionExecutions, approvals };
-  };
   assert.equal(
     aiEngine.requiresPaymentApproval(paymentPage, { type: "click" }, paymentPage.elements[0]),
     true,
@@ -2058,6 +3616,50 @@ try {
     ),
     false,
   );
+  const searchWithPurchaseContext = {
+    url: "https://shop.example/search",
+    title: "Product search",
+    text: "Order total: $999. Confirm your purchase after selecting an item.",
+  };
+  const searchControl = { kind: "button", label: "Search products" };
+  const searchPlanMentioningPurchase = {
+    type: "click",
+    answer: "Submit the search query to find the requested item for purchase.",
+  };
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      searchWithPurchaseContext,
+      searchPlanMentioningPurchase,
+      searchControl,
+    ),
+    false,
+    "A search control remains routine when the task or page mentions a later purchase.",
+  );
+  assert.equal(
+    aiEngine.requiresManualFinalAction(
+      searchWithPurchaseContext,
+      searchPlanMentioningPurchase,
+      searchControl,
+    ),
+    false,
+  );
+  assert.equal(
+    aiEngine.requiresUserApproval(
+      paymentPage,
+      { type: "click", answer: "Place the order." },
+      { kind: "button", label: "Place order" },
+    ),
+    true,
+    "Placing an order still requires explicit confirmation.",
+  );
+  assert.equal(
+    aiEngine.requiresManualFinalAction(
+      paymentPage,
+      { type: "click", answer: "Place the order." },
+      { kind: "button", label: "Place order" },
+    ),
+    true,
+  );
   assert.equal(
     aiEngine.requiresUserApproval(
       { url: "https://example.test/", text: "" },
@@ -2066,6 +3668,43 @@ try {
     ),
     false,
     "Navigation is safe even if its description mentions a consequential page.",
+  );
+  assert.equal(
+    aiEngine.requiresManualFinalAction(
+      { url: "https://shop.example/product", text: "Product details." },
+      { type: "click" },
+      { kind: "button", label: "Add to cart" },
+    ),
+    false,
+  );
+  assert.equal(
+    aiEngine.requiresManualFinalAction(
+      { url: "https://shop.example/product", text: "Product details." },
+      { type: "click" },
+      { kind: "button", label: "Buy now" },
+    ),
+    true,
+  );
+  assert.equal(
+    aiEngine.requiresManualFinalAction(
+      {
+        url: "https://example.test/settings",
+        title: "Confirm account change",
+        text: "This will permanently delete the account and cannot be undone.",
+      },
+      { type: "click" },
+      { kind: "button", label: "Continue" },
+    ),
+    true,
+    "Generic confirmation controls should be held when page context describes an irreversible effect.",
+  );
+  assert.equal(
+    aiEngine.requiresManualFinalAction(
+      { url: "https://example.test/search", text: "Search results" },
+      { type: "click", answer: "Submit the search query." },
+      { kind: "button", label: "Search" },
+    ),
+    false,
   );
   assert.equal(
     aiEngine.requiresPaymentApproval(
@@ -2078,6 +3717,110 @@ try {
     ),
     false,
   );
+
+  let browsingPage = {
+    url: "https://www.flipkart.com/",
+    title: "Search products",
+    text: "Order total: $999. Confirm your purchase after selecting an item.",
+    elements: [
+      { id: 0, kind: "input", label: "Search products" },
+      { id: 1, kind: "button", label: "Search products" },
+      { id: 2, kind: "button", label: "Find products" },
+    ],
+  };
+  let browsingPlannerCalls = 0;
+  let browsingVerificationCalls = 0;
+  let browsingApprovalCalls = 0;
+  const browsingExecutions = [];
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      browsingVerificationCalls += 1;
+      return ollamaResponse({
+        status: "partially_completed",
+        reply: "The product details are visible; the purchase has not been placed.",
+        evidence: ["iPhone 18 Pro. Price: $999. In stock."],
+        remaining: ["Confirm the purchase before placing an order."],
+        canContinue: false,
+      });
+    }
+    browsingPlannerCalls += 1;
+    return ollamaResponse(
+      browsingPlannerCalls === 1
+        ? {
+            action: "click",
+            targetId: 1,
+            answer:
+              "Submit the search query to find the requested item for purchase.",
+          }
+        : browsingPlannerCalls === 2
+          ? {
+              action: "click",
+              targetId: 0,
+              answer: "Open the matching product details.",
+            }
+          : {
+              action: "answer",
+              answer: "The requested product details are visible.",
+            },
+    );
+  };
+  const browsingTask = await aiEngine.runBrowserTask(
+    "Buy iPhone 18 Pro in Flipkart",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      maxSteps: 4,
+      getPageSnapshot: async () => structuredClone(browsingPage),
+      executeAction: async ({ plan, target }) => {
+        browsingExecutions.push({ type: plan.type, target: target?.label || "" });
+        if (plan.type === "click") {
+          if (target.label === "Search products") {
+            browsingPage = {
+              url: "https://www.flipkart.com/search?q=iPhone%2018%20Pro",
+              title: "Search results",
+              text: "Results for iPhone 18 Pro. Compare model and price before selecting.",
+              elements: [
+                {
+                  id: 0,
+                  kind: "link",
+                  label: "iPhone 18 Pro",
+                  href: "https://www.flipkart.com/product/iphone-18-pro",
+                },
+              ],
+            };
+          } else {
+            assert.equal(target.label, "iPhone 18 Pro");
+            browsingPage = {
+              url: "https://www.flipkart.com/product/iphone-18-pro",
+              title: "iPhone 18 Pro details",
+              text: "iPhone 18 Pro. Price: $999. In stock. Merchant: Example Shop.",
+              elements: [],
+            };
+          }
+        } else if (plan.type === "type") {
+          assert.equal(plan.value, "iPhone 18 Pro");
+        }
+        return { success: true, description: "The browser action completed." };
+      },
+      requestUserApproval: async () => {
+        browsingApprovalCalls += 1;
+        return false;
+      },
+    },
+  );
+  assert.equal(browsingTask.taskState, "PARTIALLY_COMPLETED");
+  assert.deepEqual(
+    browsingExecutions.map(({ type }) => type),
+    ["type", "click", "click"],
+    "Search entry, search submission, and product navigation should run automatically.",
+  );
+  assert.equal(browsingExecutions[0].target, "Search products");
+  assert.equal(browsingExecutions[1].target, "Search products");
+  assert.equal(browsingExecutions[2].target, "iPhone 18 Pro");
+  assert.match(browsingTask.page.url, /\/product\/iphone-18-pro$/);
+  assert.equal(browsingApprovalCalls, 0);
+  assert.equal(browsingPlannerCalls, 3);
+  assert.equal(browsingVerificationCalls, 1);
 
   let paymentActionExecutions = 0;
   let approvalDetails;
@@ -2106,26 +3849,13 @@ try {
     },
     onProgress: async (progress) => paymentTaskProgress.push(progress),
   });
-  assert.equal(declinedPaymentTask.paymentDeclined, true);
+  assert.equal(declinedPaymentTask.taskState, "READY_FOR_USER_ACTION");
   assert.equal(paymentActionExecutions, 0);
+  assert.equal(approvalDetails, undefined);
   assert(
-    paymentTaskProgress.some(
-      (progress) =>
-        progress.state === "trace" &&
-        progress.stage === "user_approval_wait" &&
-        progress.phase === "completed",
-    ),
+    paymentTaskProgress.some(({ state }) => state === "ready_for_user_action"),
   );
-  const { actionFingerprint, ...visibleApprovalDetails } = approvalDetails;
-  assert.deepEqual(visibleApprovalDetails, {
-    merchant: "shop.example",
-    amount: "₹1,234.00",
-    action: "Pay now",
-    target: "Pay now",
-    risk: "financial",
-    consequence: "This may charge ₹1,234.00 and submit a financial transaction.",
-  });
-  assert.equal(typeof actionFingerprint, "string");
+  assert.match(declinedPaymentTask.reply, /complete it manually in the browser/i);
 
   let approvedPage = { ...paymentPage };
   globalThis.fetch = async (_url, request) => {
@@ -2152,9 +3882,10 @@ try {
     },
     requestPaymentApproval: async () => true,
   });
-  assert.equal(approvedPaymentTask.paymentApproved, true);
-  assert.match(approvedPaymentTask.reply, /order is confirmed/i);
-  assert.equal(paymentActionExecutions, 1);
+  assert.equal(approvedPaymentTask.taskState, "READY_FOR_USER_ACTION");
+  assert.equal(approvedPaymentTask.paymentApproved, undefined);
+  assert.match(approvedPaymentTask.reply, /stopped before the final consequential action/i);
+  assert.equal(paymentActionExecutions, 0);
 
   let continuingPage = {
     url: "https://example.test/requests",
@@ -2204,7 +3935,7 @@ try {
             },
     );
   };
-  const continuedAfterApproval = await aiEngine.runBrowserTask(
+  const heldBeforeSubmission = await aiEngine.runBrowserTask(
     "Submit the request and verify its status",
     {
       getRuntimeDiagnostics: healthyRuntimeDiagnostics,
@@ -2228,32 +3959,11 @@ try {
       },
     },
   );
-  assert.equal(continuedAfterApproval.taskState, "COMPLETED");
-  assert.deepEqual(continuingExecutions, ["click", "click"]);
-  assert.equal(continuingPlannerCalls, 3);
-  assert.equal(continuingVerifierCalls, 2);
-
-  const stableTotalApproval = await runApprovalSnapshotScenario(
-    "Order total INR 1234. Payment method. Discount: ₹100.00.",
-  );
-  assert.equal(stableTotalApproval.result.taskState, "COMPLETED");
-  assert.equal(
-    stableTotalApproval.actionExecutions,
-    1,
-    "A changing unrelated price must not invalidate approval of an unchanged order total.",
-  );
-
-  const changedTotalApproval = await runApprovalSnapshotScenario(
-    "Order total: ₹2,000.00. Payment method.",
-  );
-  assert.equal(changedTotalApproval.result.taskState, "NEEDS_USER_INPUT");
-  assert.equal(
-    changedTotalApproval.actionExecutions,
-    0,
-    "A genuinely changed order total must still prevent the approved action.",
-  );
-  assert.equal(changedTotalApproval.approvals.length, 2);
-  assert.equal(changedTotalApproval.approvals[1].amount, "₹2,000.00");
+  assert.equal(heldBeforeSubmission.taskState, "READY_FOR_USER_ACTION");
+  assert.deepEqual(continuingExecutions, []);
+  assert.equal(continuingPlannerCalls, 1);
+  assert.equal(continuingVerifierCalls, 0);
+  assert.match(heldBeforeSubmission.reply, /complete it manually in the browser/i);
 
   globalThis.fetch = async () =>
     new Response(
@@ -2308,6 +4018,7 @@ try {
     baseUrl: "https://ollama.example.invalid/proxy",
     model: "remote-qwen:4b",
     keepAlive: "10m",
+    preloadEnabled: true,
     timeoutMs: 250,
   });
   assert.doesNotMatch(
@@ -2339,10 +4050,7 @@ try {
   assert.equal(remoteHealth.modelAvailable, true);
   assert.deepEqual(
     remoteHealthRequests.map(({ url }) => url),
-    [
-      "https://ollama.example.invalid/proxy/api/tags",
-      "https://ollama.example.invalid/proxy/api/ps",
-    ],
+    ["https://ollama.example.invalid/proxy/api/tags"],
   );
   assert(
     remoteHealthRequests.every(
@@ -2414,7 +4122,7 @@ try {
     assert.equal(body.stream, false);
     assert.equal(
       body.format.properties.actions.items.oneOf.length,
-      9,
+      10,
     );
     remotePlannerRequests += 1;
     const planResponse =
@@ -2543,7 +4251,11 @@ try {
 
   console.log("Ollama chat connection and model diagnostics tests passed");
 } finally {
-  globalThis.fetch = originalFetch;
+  if (originalFetchDescriptor) {
+    Object.defineProperty(globalThis, "fetch", originalFetchDescriptor);
+  } else {
+    delete globalThis.fetch;
+  }
   for (const [key, value] of Object.entries(originalOllamaEnvironment)) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;

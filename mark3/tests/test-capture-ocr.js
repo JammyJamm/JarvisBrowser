@@ -530,10 +530,49 @@ async function runTests() {
         assert.match(taskEvidence.text, /Report Overview/i);
         assert(taskEvidence.lineCount > 0);
         assert.strictEqual(taskEvidenceService.latestState, null);
+        const viewportOcr = await taskEvidenceService.recognizeViewportScreenshot(
+          await page.screenshot({ type: "jpeg", quality: 75 }),
+        );
+        assert.match(viewportOcr.screenshotDataUrl, /^data:image\/jpeg;base64,/);
+        assert(viewportOcr.imageWidth > 0);
+        assert(viewportOcr.imageHeight > 0);
+        assert(
+          viewportOcr.lines.some((line) =>
+            line.words.some(
+              (word) =>
+                word.bbox &&
+                Number.isFinite(word.bbox.x0) &&
+                Number.isFinite(word.bbox.y0) &&
+                Number.isFinite(word.bbox.x1) &&
+                Number.isFinite(word.bbox.y1),
+            ),
+          ),
+          "Viewport OCR should preserve the word bounding boxes needed for coordinate clicks.",
+        );
+        const unavailableOcrService = new PageIntelligenceService();
+        unavailableOcrService.runWorkerTask = async () => {
+          throw new Error("Simulated OCR worker failure.");
+        };
+        try {
+          const visualOnlyEvidence =
+            await unavailableOcrService.recognizeViewportScreenshot(
+              await page.screenshot({ type: "jpeg", quality: 75 }),
+            );
+          assert.match(visualOnlyEvidence.ocrError, /Simulated OCR worker failure/);
+          assert.match(
+            visualOnlyEvidence.screenshotDataUrl,
+            /^data:image\/jpeg;base64,/,
+          );
+          assert(visualOnlyEvidence.imageWidth > 0);
+          assert(visualOnlyEvidence.imageHeight > 0);
+          assert.deepEqual(visualOnlyEvidence.lines, []);
+        } finally {
+          await unavailableOcrService.dispose();
+        }
       } finally {
         await taskEvidenceService.dispose();
       }
-      console.log("  PASSED viewport screenshot OCR evidence for browser task logs");
+      console.log("  PASSED viewport screenshot OCR and coordinate evidence for browser tasks");
 
       // CDP Full-Page Capture
       const cdpShotPath = path.join(tempRoot, "cdp-full.png");

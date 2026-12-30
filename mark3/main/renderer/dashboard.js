@@ -1558,6 +1558,27 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const expectedEnd = startedAt
       ? new Date(startedAt.getTime() + targetSecs * 1000)
       : null;
+    const statusbarOfficeStart = document.getElementById("statusbarOfficeStart");
+    const statusbarOfficeElapsed = document.getElementById(
+      "statusbarOfficeElapsed",
+    );
+    const statusbarOfficeEnd = document.getElementById("statusbarOfficeEnd");
+    statusbarOfficeElapsed
+      ?.closest(".statusbar-office-elapsed")
+      ?.classList.toggle("is-running", officeState.isRunning);
+    if (statusbarOfficeStart) {
+      statusbarOfficeStart.textContent = startedAt
+        ? formatTimeShort(startedAt)
+        : "--:--";
+    }
+    if (statusbarOfficeElapsed) {
+      statusbarOfficeElapsed.textContent = formatHMS(elapsedSeconds);
+    }
+    if (statusbarOfficeEnd) {
+      statusbarOfficeEnd.textContent = expectedEnd
+        ? formatTimeShort(expectedEnd)
+        : "--:--";
+    }
     const timeRangeEl = document.getElementById("officeTimerTimeRange");
     if (timeRangeEl) {
       timeRangeEl.textContent = startedAt
@@ -1580,15 +1601,6 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
         ? `+${formatHM(Math.abs(remainingSecs))}`
         : `${formatHM(remainingSecs)} left`;
     }
-    const statusbarOfficeTimer = document.getElementById("statusbarOfficeTimer");
-    if (statusbarOfficeTimer) {
-      const remainingText = completed
-        ? `+${formatHM(Math.abs(remainingSecs))}`
-        : `${formatHM(remainingSecs)} left`;
-      statusbarOfficeTimer.querySelector("span:last-child").textContent =
-        `Office: ${remainingText}`;
-    }
-
     const fillEl = document.getElementById("officeTimerProgressFill");
     if (fillEl) fillEl.style.width = `${pct}%`;
     const progressEl = document.querySelector(".office-timer-progress");
@@ -1607,19 +1619,38 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const isOffice = matchesOfficeNetwork(officeState.network, store.officeConfig.officeNetworks);
     const netPill = document.getElementById("officeNetworkBtn");
     const netText = document.getElementById("officeNetworkText");
+    const statusbarNetwork = document.getElementById(
+      "statusbarOfficeNetwork",
+    );
+    const statusbarNetworkName = document.getElementById(
+      "statusbarOfficeNetworkName",
+    );
     if (netPill && netText) {
       netPill.classList.toggle("is-office", isOffice);
       const netIcon = netPill.querySelector(".feather-icon");
+      const statusbarNetIcon =
+        statusbarNetwork?.querySelector(".feather-icon");
       if (netIcon) {
         netIcon.dataset.feather = officeState.network.connected ? "wifi" : "wifi-off";
         initializeFeatherIcons(netPill);
+      }
+      if (statusbarNetIcon && statusbarNetwork) {
+        statusbarNetwork.classList.toggle("is-office", isOffice);
+        statusbarNetIcon.dataset.feather = officeState.network.connected
+          ? "wifi"
+          : "wifi-off";
+        initializeFeatherIcons(statusbarNetwork);
       }
       if (officeState.network.connected && officeState.network.name) {
         netText.textContent = isOffice
           ? `${officeState.network.name} · Office`
           : officeState.network.name;
+        if (statusbarNetworkName) {
+          statusbarNetworkName.textContent = officeState.network.name;
+        }
       } else {
         netText.textContent = "Offline";
+        if (statusbarNetworkName) statusbarNetworkName.textContent = "Offline";
       }
     }
 
@@ -3276,12 +3307,6 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     window.setInterval(updateTopbarDateTime, 1000);
     window.addEventListener("resize", updateTopbarDateTime);
 
-    const officeTimerBar = document.getElementById("officeTimerBar");
-    const statusbarLeft = document.querySelector(".statusbar-left");
-    if (officeTimerBar && statusbarLeft) {
-      statusbarLeft.appendChild(officeTimerBar);
-    }
-
     updateTheme(load(keys.theme, "dark") === "light" ? "light" : "dark");
     const sidebarToggle = document.getElementById("sidebarToggle");
     const setSidebarCollapsed = (collapsed, persist = true) => {
@@ -3908,6 +3933,11 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     document.getElementById("officeNetworkBtn")?.addEventListener("click", () => {
       openOfficeDialog(formatDateKey(new Date()));
     });
+    document
+      .getElementById("statusbarOfficeNetwork")
+      ?.addEventListener("click", () => {
+        openOfficeDialog(formatDateKey(new Date()));
+      });
 
     document.getElementById("calOfficeSettingsBtn")?.addEventListener("click", () => {
       openOfficeDialog(formatDateKey(new Date()));

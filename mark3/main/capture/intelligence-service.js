@@ -12,6 +12,7 @@ const path = require("node:path");
 const os = require("node:os");
 const fs = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
+const sharp = require("sharp");
 
 const { captureFullPage } = require("./full-page-capture.js");
 const { extractDomContent } = require("./dom-extractor.js");
@@ -601,6 +602,114 @@ class PageIntelligenceService {
         text: ocr.text || "",
         lineCount: ocr.lineCount || 0,
         avgConfidence: ocr.avgConfidence || 0,
+      };
+    } finally {
+      signal?.removeEventListener("abort", cancelWorker);
+      this.finishJob(job.jobId);
+      await this.deleteTempFile(screenshotPath);
+    }
+  }
+
+  async recognizeViewportScreenshot(
+    screenshotBuffer,
+    { signal = null } = {},
+  ) {
+    const sourceBuffer = Buffer.isBuffer(screenshotBuffer)
+      ? screenshotBuffer
+      : Buffer.from(screenshotBuffer || []);
+    if (!sourceBuffer.length || sourceBuffer.length > 8 * 1024 * 1024) {
+      throw new Error("The visual-click screenshot is empty or exceeds 8 MB.");
+    }
+
+    const throwIfAborted = () => {
+      if (!signal?.aborted) return;
+      const error = new Error("Visual-click OCR was cancelled.");
+      error.name = "AbortError";
+      throw error;
+    };
+    throwIfAborted();
+
+    const metadata = await sharp(sourceBuffer, {
+      limitInputPixels: false,
+    }).metadata();
+    if (!metadata.width || !metadata.height) {
+      throw new Error("The visual-click screenshot has invalid dimensions.");
+    }
+    let imageBuffer = await sharp(sourceBuffer, {
+      limitInputPixels: false,
+    })
+      .resize({ width: 1400, withoutEnlargement: true })
+      .jpeg({ quality: 70, mozjpeg: true })
+      .toBuffer();
+    if (imageBuffer.length > 1_100_000) {
+      imageBuffer = await sharp(sourceBuffer, {
+        limitInputPixels: false,
+      })
+        .resize({ width: 1000, withoutEnlargement: true })
+        .jpeg({ quality: 58, mozjpeg: true })
+        .toBuffer();
+    }
+    if (imageBuffer.length > 1_100_000) {
+      throw new Error("The visual-click screenshot could not be reduced safely.");
+    }
+    const imageMetadata = await sharp(imageBuffer, {
+      limitInputPixels: false,
+    }).metadata();
+
+    const job = this.createJob("visual-click-ocr");
+    const screenshotPath = path.join(
+      this.tempDir,
+      `${job.jobId}.jpg`,
+    );
+    let workerJobStarted = false;
+    const cancelWorker = () => {
+      if (workerJobStarted) {
+        this.worker?.postMessage({ type: "cancel", jobId: job.jobId });
+      }
+    };
+    signal?.addEventListener("abort", cancelWorker, { once: true });
+    try {
+      await fs.mkdir(this.tempDir, { recursive: true });
+      await fs.writeFile(screenshotPath, imageBuffer);
+      this.tempFiles.add(screenshotPath);
+      throwIfAborted();
+      workerJobStarted = true;
+      let result;
+      let ocrError = "";
+      try {
+        result = await this.runWorkerTask(job.jobId, "ocr", {
+          imagePath: screenshotPath,
+          language: "eng",
+          cachePath: this.tessCacheDir,
+        });
+      } catch (error) {
+        throwIfAborted();
+        ocrError = String(error?.message || "OCR worker failed").slice(0, 240);
+      }
+      throwIfAborted();
+      const lines = (Array.isArray(result?.lines) ? result.lines : [])
+        .slice(0, 600)
+        .map((line) => ({
+          text: String(line?.text || "").slice(0, 300),
+          confidence: Number(line?.confidence) || 0,
+          bbox: line?.bbox || null,
+          words: (Array.isArray(line?.words) ? line.words : [])
+            .slice(0, 60)
+            .map((word) => ({
+              text: String(word?.text || "").slice(0, 80),
+              confidence: Number(word?.confidence) || 0,
+              bbox: word?.bbox || null,
+            })),
+        }));
+      return {
+        screenshotDataUrl: `data:image/jpeg;base64,${imageBuffer.toString("base64")}`,
+        imageWidth: Number(result?.imageWidth) || Number(imageMetadata.width) || 0,
+        imageHeight:
+          Number(result?.imageHeight) || Number(imageMetadata.height) || 0,
+        lineCount: Number(result?.lineCount) || lines.length,
+        avgConfidence: Number(result?.avgConfidence) || 0,
+        lines,
+        ocrError,
       };
     } finally {
       signal?.removeEventListener("abort", cancelWorker);

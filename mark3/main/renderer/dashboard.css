@@ -32,7 +32,7 @@ body[data-theme="dark"] {
   --color-primary-soft: #3a2828;
   --color-secondary: #a4a8f0;
   --color-accent: #203a31;
-  --color-background: #17181d;
+  --color-background: #21252b;
   --color-surface: #202127;
   --color-surface-muted: #292a32;
   --color-text: #f0f0f3;
@@ -2597,6 +2597,44 @@ body[data-theme="dark"] .quick-icon-dark {
 }
 
 .payment-approval-controls button {
+  min-height: 34px;
+  padding: 7px 10px;
+  font-size: 11px;
+}
+
+.human-verification-panel {
+  flex: 0 0 auto;
+  margin: 0 2px 8px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, #d98b16 48%, var(--color-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, #d98b16 8%, var(--color-surface));
+}
+
+.human-verification-panel[hidden] {
+  display: none !important;
+}
+
+.human-verification-panel h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.human-verification-panel p {
+  margin: 6px 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.human-verification-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.human-verification-controls button {
   min-height: 34px;
   padding: 7px 10px;
   font-size: 11px;

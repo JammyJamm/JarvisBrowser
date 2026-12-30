@@ -130,6 +130,58 @@ function normalizeNavigationUrl(value) {
   return url.href;
 }
 
+export function classifyAccessRestriction(snapshot = {}) {
+  const title = String(snapshot.title || "");
+  const text = String(snapshot.text || "").slice(0, 14000);
+  const url = String(snapshot.url || "");
+  const status = Number(snapshot.httpStatus || snapshot.statusCode || 0);
+  const pageContext = `${title}\n${url}\n${text}`;
+
+  if (
+    /\b(?:human|security)\s+verification(?:\s+(?:required|challenge))?\b|\b(?:captcha|robot|security)\s+challenge(?:\s+required)?\b|\bcaptcha\s+(?:required|verification)\b|\brobot check\b|\b(?:verify|confirm)\s+(?:that\s+)?you(?:'re| are)\s+human\b/i.test(
+      `${title}\n${url}`,
+    ) ||
+    /\/(?:challenge|human-check|verification)(?:\/|$)/i.test(url) ||
+    /\b(?:complete|solve|pass|finish)\s+(?:the\s+)?(?:captcha|security challenge|(?:human )?verification|security check)\b|\b(?:verify|confirm|prove)\s+(?:that\s+)?you(?:'re| are)\s+(?:a\s+)?human\b|\bconfirm\s+(?:that\s+)?you(?:'re| are)\s+not\s+(?:a\s+)?robot\b|\bi am not a robot\b|\bunusual\s+traffic\b|\bautomated\s+(?:requests|traffic)\b|\bchecking your browser\b|\bhuman verification required\b/i.test(
+      text,
+    )
+  ) {
+    return {
+      type: "human_verification",
+      message:
+        "The page is asking for human verification. Complete it in the browser; automation is paused.",
+    };
+  }
+
+  if (
+    status === 429 ||
+    /\b(?:too many requests|rate[ -]limit(?:ed)?|request limit exceeded|temporarily blocked due to (?:high traffic|rate))\b/i.test(
+      pageContext,
+    )
+  ) {
+    return {
+      type: "rate_limit",
+      message:
+        "The destination is rate-limiting requests. Automation is paused to avoid further traffic.",
+    };
+  }
+
+  if (
+    /\b(?:access denied|request blocked|access restricted|temporarily blocked|automated access is not allowed|you do not have permission to access)\b/i.test(
+      pageContext,
+    ) ||
+    (status === 403 && !text.trim())
+  ) {
+    return {
+      type: "access_restricted",
+      message:
+        "The destination is restricting access. Automation is paused; no retry will be sent automatically.",
+    };
+  }
+
+  return null;
+}
+
 export async function getBrowserPageSnapshot(webContents) {
   if (!webContents || webContents.isDestroyed()) {
     throw new Error("There is no active browser page to inspect.");
