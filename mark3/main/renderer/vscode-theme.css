@@ -650,7 +650,8 @@ body.sidebar-collapsed .nav-link.active {
 
 .statusbar-left,
 .statusbar-right,
-.statusbar-item {
+.statusbar-item,
+.statusbar-office-timing {
   display: flex;
   align-items: center;
 }
@@ -658,6 +659,20 @@ body.sidebar-collapsed .nav-link.active {
 .statusbar-left,
 .statusbar-right {
   gap: 10px;
+}
+
+.statusbar-office-timing {
+  gap: 10px;
+  min-width: 0;
+}
+
+.statusbar-office-label {
+  color: var(--color-statusbar-text);
+  font-weight: 600;
+}
+
+.statusbar-office-caption {
+  color: color-mix(in srgb, var(--color-statusbar-text) 72%, transparent);
 }
 
 .statusbar-left {
@@ -1036,6 +1051,7 @@ body.sidebar-collapsed .nav-link.active {
   }
 
   .statusbar-right { gap: 6px; min-width: 0; }
+  .statusbar-office-timing { gap: 6px; }
 
   .statusbar-item {
     font-size: 10px;
@@ -1104,7 +1120,24 @@ body.sidebar-collapsed .nav-link.active {
     font-size: 9px;
   }
 
+  .statusbar-left {
+    display: none;
+  }
+
+  .statusbar-right {
+    flex: 1;
+    justify-content: space-between;
+  }
+
+  .statusbar-office-timing {
+    gap: 4px;
+  }
+
+  .statusbar-office-label {
+    display: none;
+  }
+
   .statusbar-network > span:last-child {
-    max-width: 64px;
+    display: none;
   }
 }

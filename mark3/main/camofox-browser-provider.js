@@ -370,12 +370,18 @@ class CamofoxBrowserProvider {
       const browserConnected = Boolean(
         health.browserConnected || health.browserRunning,
       );
+      const browserStatusAvailable =
+        typeof health.browserConnected === "boolean" ||
+        typeof health.browserRunning === "boolean";
       return {
         provider: this.providerName,
         serviceReachable: true,
         browserConnected,
         tabAvailable,
-        connected: health.httpStatus !== 503 && health.ok !== false &&
+        connected:
+          health.httpStatus !== 503 &&
+          health.ok !== false &&
+          (!browserStatusAvailable || browserConnected) &&
           (session ? tabAvailable : true),
         activeTabs: Number.isFinite(health.activeTabs)
           ? health.activeTabs
@@ -472,6 +478,14 @@ class CamofoxBrowserProvider {
             candidate.tabId === tabId || candidate.targetId === tabId,
         )
       : null;
+    if (Array.isArray(listing.tabs) && !tab) {
+      const error = new Error(
+        "The Camofox tab is no longer available. Restore the same browser session or start a new task after reviewing the page.",
+      );
+      error.code = "CAMOFOX_TAB_NOT_FOUND";
+      error.tabId = tabId;
+      throw error;
+    }
     const url = String(page.url || tab?.url || session.currentUrl || "");
     const title = String(tab?.title || "");
     const rawText = String(page.snapshot || "");
@@ -576,6 +590,18 @@ class CamofoxBrowserProvider {
         });
         session.currentUrl = String(result.url || plan.url);
         return { success: true, description: "Navigated to the requested page." };
+      }
+      case "back": {
+        const result = await this.request(`${path}/back`, {
+          method: "POST",
+          body: { userId: this.userId },
+          signal,
+        });
+        session.currentUrl = String(result.url || session.currentUrl || "");
+        return {
+          success: true,
+          description: "Went back one page in the current browser tab.",
+        };
       }
       case "click": {
         const ref = checkRef(target, "target");

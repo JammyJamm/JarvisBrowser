@@ -319,7 +319,7 @@ try {
   );
   assert.equal(resumedVerificationTask.taskState, "COMPLETED");
   assert.equal(verificationRequestCount, 1);
-  assert.equal(verificationSnapshotCount, 2);
+  assert.equal(verificationSnapshotCount, 3);
   assert(
     verificationProgress.some(
       ({ taskState }) => taskState === "WAITING_FOR_HUMAN_VERIFICATION",
@@ -362,7 +362,7 @@ try {
     },
   );
   assert.equal(automaticallyResumedTask.taskState, "COMPLETED");
-  assert.equal(automaticSnapshotCount, 2);
+  assert.equal(automaticSnapshotCount, 3);
   assert(
     plannerPrompts.every((prompt) => !prompt.includes("private-marker")),
     "Challenge content must not be sent to the planner.",
@@ -398,7 +398,7 @@ try {
   );
   assert.equal(blockedTask.taskState, "COMPLETED");
   assert.equal(rateLimitWaitCount, 1);
-  assert.equal(blockedSnapshotCount, 2);
+  assert.equal(blockedSnapshotCount, 3);
   assert(
     rateLimitProgress.some(({ taskState }) => taskState === "TEMPORARILY_BLOCKED"),
   );
@@ -500,7 +500,7 @@ try {
     assert.equal(body.format.properties.actions.maxItems, 1);
     assert.deepEqual(
       actionSchemas.map((schema) => schema.properties.action.enum[0]),
-      ["chat", "answer", "ask_user", "search", "navigate", "scroll", "click", "type", "select", "upload"],
+      ["chat", "answer", "ask_user", "search", "navigate", "back", "scroll", "click", "type", "select", "upload"],
     );
     assert.deepEqual(
       actionSchemas.find((schema) => schema.properties.action.enum[0] === "search").required,
@@ -564,6 +564,96 @@ try {
         progress.generatedTokens === 20,
     ),
   );
+
+  const confirmedActionCalls = [];
+  const confirmedActionPage = {
+    url: "https://example.test/review",
+    title: "Review changes",
+    text: "Review the changes before publishing.",
+    elements: [
+      {
+        id: 0,
+        ref: "publish-ref",
+        kind: "button",
+        label: "Publish changes",
+        href: "",
+        placeholder: "",
+      },
+    ],
+  };
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    return ollamaResponse(
+      isTaskVerificationRequest(body)
+        ? completedTaskVerification("The changes were published successfully.")
+        : { action: "answer", answer: "No additional action is needed." },
+    );
+  };
+  const confirmedActionResult = await aiEngine.runBrowserTask(
+    "Publish the requested changes.",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => confirmedActionPage,
+      executeAction: async ({ plan, target }) => {
+        confirmedActionCalls.push({ plan, target });
+        confirmedActionPage.text = "The changes were published successfully.";
+        return {
+          success: true,
+          description: "Published the changes.",
+        };
+      },
+      requestUserApproval: async () => true,
+      confirmedPendingAction: {
+        action_id: "confirmed-publish",
+        confirmation_status: "confirmed",
+        plan: {
+          type: "click",
+          targetId: 99,
+          answer: "Publish these changes.",
+        },
+        target: {
+          kind: "button",
+          label: "Publish changes",
+          ref: "publish-ref",
+          href: "",
+          placeholder: "",
+        },
+        pageUrl: confirmedActionPage.url,
+        arguments: { targetId: 99 },
+      },
+      maxSteps: 1,
+    },
+  );
+  assert.equal(confirmedActionCalls.length, 1);
+  assert.equal(confirmedActionCalls[0].plan.targetId, 0);
+  assert.equal(confirmedActionCalls[0].target.ref, "publish-ref");
+  assert.equal(confirmedActionResult.taskState, "COMPLETED");
+
+  let staleConfirmedActionCalls = 0;
+  const staleConfirmedActionResult = await aiEngine.runBrowserTask(
+    "Publish the requested changes.",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => ({
+        ...confirmedActionPage,
+        url: "https://example.test/changed",
+      }),
+      executeAction: async () => {
+        staleConfirmedActionCalls += 1;
+        return { success: true };
+      },
+      confirmedPendingAction: {
+        action_id: "stale-confirmed-publish",
+        confirmation_status: "confirmed",
+        plan: { type: "click", targetId: 0 },
+        target: confirmedActionPage.elements[0],
+        pageUrl: confirmedActionPage.url,
+      },
+      maxSteps: 1,
+    },
+  );
+  assert.equal(staleConfirmedActionCalls, 0);
+  assert.equal(staleConfirmedActionResult.taskState, "NEEDS_USER_INPUT");
 
   let destinationResolutionCalls = 0;
   const destinationResolutionProgress = [];
@@ -1981,14 +2071,8 @@ try {
           text: visualPageText,
           hasSensitiveControl: false,
           hasSensitivePaymentControl: false,
-          elements: [
-            {
-              id: 0,
-              ref: `e${visualSnapshotCount}`,
-              kind: "button",
-              label: "Open menu",
-            },
-          ],
+          elements: [],
+          visionImageDataUrl: "data:image/jpeg;base64,QUJD",
         };
       },
       executeAction: async ({ interactionStrategy, target }) => {
@@ -2044,14 +2128,17 @@ try {
   assert.equal(visualDomAttempts, 3);
   assert.equal(visualCaptureCount, 2);
   assert.equal(visualCaptureAfterThreeFailures, true);
-  assert.deepEqual(visualInteractionMethods, ["dom", "dom", "accessibility"]);
-  assert.equal(new Set(visualInteractionTargets).size, 3);
-  assert.equal(visualTargetModelCalls, 0);
+  assert.deepEqual(
+    visualInteractionMethods,
+    ["dom", "dom-inspection", "accessibility"],
+  );
+  assert.deepEqual(visualInteractionTargets, ["v0", "v0", "v0"]);
+  assert.equal(visualTargetModelCalls, 1);
   assert.equal(visualClickCoordinates.x, 75);
   assert.equal(visualClickCoordinates.y, 35);
   assert.deepEqual(visualClickCoordinates.expectedTarget, {
     kind: "button",
-    label: "Open menu",
+    label: "Visual-only button target",
   });
   const visualActionIds = new Set(
     visualClickProgress
@@ -2073,7 +2160,7 @@ try {
         state === "visual_click_target" &&
         detectedText?.toLowerCase() === "open menu" &&
         boundingBox?.x === 100 &&
-        selectedStrategy === "ocr-coordinate",
+        selectedStrategy === "vision-coordinate",
     ),
   );
   assert(
@@ -2549,8 +2636,17 @@ try {
             elements: [],
           };
         }
+        if (refreshSnapshotCount === 2) {
+          assert.equal(options.purpose, "goal_verification_preflight");
+          return {
+            url: "https://example.test/profile",
+            title: "Profile",
+            text: "Loading profile update.",
+            elements: [],
+          };
+        }
         assert.equal(options.purpose, "goal_verification_refresh");
-        assert.equal(options.settleMs, 500);
+        assert.equal("settleMs" in options, false);
         return {
           url: "https://example.test/profile",
           title: "Profile updated",
@@ -2565,7 +2661,7 @@ try {
     },
   );
   assert.equal(refreshedTask.success, true);
-  assert.equal(refreshSnapshotCount, 2);
+  assert.equal(refreshSnapshotCount, 3);
   assert.equal(refreshVerifierCalls, 2);
   assert.equal(refreshedTask.page.text, "Profile updated successfully.");
   assert(
@@ -2624,7 +2720,7 @@ try {
   assert.equal(uncertainTask.taskState, "PARTIALLY_COMPLETED");
   assert.equal(uncertainTask.success, false);
   assert.equal(uncertainTask.verificationUncertain, true);
-  assert.equal(unchangedSnapshotCalls, 2);
+  assert.equal(unchangedSnapshotCalls, 3);
   assert.equal(unchangedVerifierCalls, 1);
 
   let unavailableSnapshotCalls = 0;
@@ -2649,7 +2745,7 @@ try {
       getRuntimeDiagnostics: healthyRuntimeDiagnostics,
       getPageSnapshot: async () => {
         unavailableSnapshotCalls += 1;
-        if (unavailableSnapshotCalls > 1) {
+        if (unavailableSnapshotCalls > 2) {
           throw new Error("The browser snapshot service is unavailable.");
         }
         return unchangedPage;
@@ -3420,7 +3516,7 @@ try {
   assert.equal(batchTask.success, true);
   assert.equal(batchTask.actions.length, 2);
   assert.equal(batchPlanIndex, 2);
-  assert.equal(fullBatchSnapshots, 2);
+  assert.equal(fullBatchSnapshots, 3);
   assert.equal(targetedBatchSnapshots, 2);
   assert(
     batchProgress.some(
@@ -4122,7 +4218,7 @@ try {
     assert.equal(body.stream, false);
     assert.equal(
       body.format.properties.actions.items.oneOf.length,
-      10,
+      11,
     );
     remotePlannerRequests += 1;
     const planResponse =
@@ -4209,6 +4305,55 @@ try {
   assert.match(unavailableModelTask.reply, /not installed on the configured Ollama server/i);
   assert.equal(taskInferenceStarted, false);
   assert.deepEqual(remoteTaskHealthStates, ["checking", "model_unavailable"]);
+
+  let timedOutVerificationActionCount = 0;
+  let timedOutVerificationPlanCount = 0;
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (isTaskVerificationRequest(body)) {
+      return await new Promise((_resolve, reject) => {
+        request.signal.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+      });
+    }
+    timedOutVerificationPlanCount += 1;
+    return ollamaChatResponse(
+      timedOutVerificationPlanCount === 1
+        ? { action: "click", targetId: 0, answer: "Open the result." }
+        : { action: "answer", answer: "The result is open." },
+    );
+  };
+  const timedOutVerificationTask = await remoteAiEngine.runBrowserTask(
+    "Click the Example result link.",
+    {
+      getRuntimeDiagnostics: healthyRuntimeDiagnostics,
+      getPageSnapshot: async () => ({
+        url: "https://example.test/search",
+        title: "Search results",
+        text: "Example result",
+        elements: [
+          {
+            id: 0,
+            ref: "e1",
+            kind: "link",
+            label: "Example result",
+            href: "https://example.test/result",
+          },
+        ],
+      }),
+      executeAction: async () => {
+        timedOutVerificationActionCount += 1;
+        return { success: true, description: "Clicked the result." };
+      },
+    },
+  );
+  assert.equal(timedOutVerificationTask.taskState, "PARTIALLY_COMPLETED");
+  assert.equal(timedOutVerificationTask.verificationUncertain, true);
+  assert.equal(timedOutVerificationTask.actions.length, 1);
+  assert.equal(timedOutVerificationActionCount, 1);
 
   globalThis.fetch = async (_url, request) =>
     await new Promise((_resolve, reject) => {

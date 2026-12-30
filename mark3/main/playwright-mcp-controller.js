@@ -17,6 +17,20 @@ const SENSITIVE_CONTEXT_PATTERN =
 const SENSITIVE_URL_PATTERN =
   /\/(?:login|sign-in|signin|pay|payment|payments|checkout)(?:[/?#]|$)/i;
 const REF_PATTERN = /\[ref=(e\d+)\]/;
+const DOM_INSPECTION_SELECTOR = [
+  "button",
+  "a[href]",
+  "input:not([type='hidden'])",
+  "textarea",
+  "select",
+  "summary",
+  "[role]",
+  "[onclick]",
+  "[tabindex]:not([tabindex='-1'])",
+  "[contenteditable='true']",
+].join(",");
+const DOM_INSPECTION_MAX_FRAMES = 20;
+const DOM_INSPECTION_MAX_CONTROLS = 100;
 const DEFAULT_RECONNECT_ATTEMPTS = 3;
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 200;
 const ACCESSIBLE_ROLE_BY_KIND = Object.freeze({
@@ -223,6 +237,167 @@ function parsePlaywrightSnapshot(snapshotText) {
   };
 }
 
+async function inspectVisibleDomControls(page) {
+  const controls = [];
+  let hasSensitiveControl = false;
+  let hasSensitivePaymentControl = false;
+  if (typeof page?.frames !== "function") {
+    return { controls, hasSensitiveControl, hasSensitivePaymentControl };
+  }
+  const frames = page.frames().slice(0, DOM_INSPECTION_MAX_FRAMES);
+
+  for (let frameIndex = 0; frameIndex < frames.length; frameIndex += 1) {
+    const frame = frames[frameIndex];
+    if (frame.isDetached?.() || typeof frame.locator !== "function") continue;
+
+    let inspected;
+    try {
+      inspected = await frame
+        .locator(DOM_INSPECTION_SELECTOR)
+        .evaluateAll((elements) =>
+          elements.map((element, domIndex) => {
+            const tag = String(element.tagName || "").toLowerCase();
+            const role = String(element.getAttribute("role") || "").toLowerCase();
+            const inputType =
+              tag === "input"
+                ? String(element.getAttribute("type") || "text").toLowerCase()
+                : "";
+            const autocomplete = String(
+              element.getAttribute("autocomplete") || "",
+            );
+            const labels = Array.from(element.labels || [])
+              .map((label) => String(label.innerText || label.textContent || "").trim())
+              .filter(Boolean);
+            const labelledBy = String(
+              element.getAttribute("aria-labelledby") || "",
+            )
+              .split(/\s+/)
+              .map((id) => element.ownerDocument.getElementById(id))
+              .filter(Boolean)
+              .map((label) => String(label.innerText || label.textContent || "").trim())
+              .filter(Boolean);
+            const nameCandidates = [
+              labelledBy.join(" "),
+              element.getAttribute("aria-label"),
+              labels.join(" "),
+              element.getAttribute("title"),
+              element.getAttribute("placeholder"),
+              element.getAttribute("alt"),
+              ["button", "submit", "reset"].includes(inputType)
+                ? element.value
+                : "",
+              element.innerText,
+              element.textContent,
+            ];
+            const label =
+              nameCandidates
+                .map((value) => String(value || "").replace(/\s+/g, " ").trim())
+                .find(Boolean) || "";
+            const kindByRole = {
+              button: "button",
+              checkbox: "checkbox",
+              combobox: "select",
+              link: "link",
+              menuitem: "menuitem",
+              option: "option",
+              radio: "radio",
+              searchbox: "input",
+              switch: "switch",
+              tab: "tab",
+              textbox: "input",
+            };
+            let kind = kindByRole[role] || "";
+            if (!kind && (tag === "a" || tag === "area")) kind = "link";
+            if (!kind && ["button", "summary"].includes(tag)) kind = "button";
+            if (
+              !kind &&
+              tag === "input" &&
+              ["button", "submit", "reset"].includes(inputType)
+            ) {
+              kind = "button";
+            }
+            if (
+              !kind &&
+              (tag === "input" ||
+                tag === "textarea" ||
+                element.isContentEditable)
+            ) {
+              kind = "input";
+            }
+            if (!kind && tag === "select") kind = "select";
+            if (!kind && (element.hasAttribute("onclick") || element.hasAttribute("tabindex"))) {
+              kind = "button";
+            }
+
+            const style = window.getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            const visible =
+              element.getClientRects().length > 0 &&
+              rect.width > 0 &&
+              rect.height > 0 &&
+              style.display !== "none" &&
+              style.visibility !== "hidden" &&
+              Number(style.opacity) !== 0;
+            const disabled =
+              Boolean(element.disabled) ||
+              element.getAttribute("aria-disabled") === "true";
+            return {
+              domIndex,
+              kind,
+              label: label.slice(0, 180),
+              href: tag === "a" ? String(element.href || "").slice(0, 2048) : "",
+              placeholder: String(element.getAttribute("placeholder") || "").slice(0, 180),
+              inputType,
+              autocomplete,
+              visible,
+              disabled,
+            };
+          }),
+        );
+    } catch (error) {
+      if (frame.isDetached()) {
+        console.warn(
+          "[Playwright MCP] DOM inspection skipped a detached frame.",
+          { frameIndex },
+        );
+        continue;
+      }
+      throw error;
+    }
+
+    for (const control of inspected) {
+      if (!control.visible || !control.kind || !control.label) continue;
+      const sensitive =
+        isSensitiveTarget(control.label) ||
+        isSensitiveInputMetadata(control);
+      if (sensitive) {
+        hasSensitiveControl = true;
+        if (
+          PAYMENT_CONTROL_PATTERN.test(
+            `${control.label} ${control.inputType} ${control.autocomplete}`,
+          )
+        ) {
+          hasSensitivePaymentControl = true;
+        }
+        continue;
+      }
+      if (control.disabled) continue;
+      controls.push({
+        kind: control.kind,
+        label: control.label,
+        href: control.href,
+        placeholder: control.placeholder,
+        frameIndex,
+        domIndex: control.domIndex,
+      });
+      if (controls.length >= DOM_INSPECTION_MAX_CONTROLS) break;
+    }
+    if (controls.length >= DOM_INSPECTION_MAX_CONTROLS) break;
+  }
+
+  return { controls, hasSensitiveControl, hasSensitivePaymentControl };
+}
+
 function isSensitivePage(snapshot) {
   const url = String(snapshot?.url || "");
   const text = String(snapshot?.text || "");
@@ -252,7 +427,14 @@ function shouldCaptureTaskVisualEvidence(command, snapshot) {
   const elementCount = Array.isArray(snapshot?.elements)
     ? snapshot.elements.length
     : 0;
-  return textLength < 120 && elementCount === 0;
+  const taskRequestsInteraction =
+    /\b(?:click|tap|press|select|choose|open|close|expand|collapse|toggle|activate|enter|type)\b/i.test(
+      task,
+    );
+  return (
+    elementCount === 0 &&
+    (textLength < 120 || taskRequestsInteraction)
+  );
 }
 
 function sanitizePageText(value) {
@@ -990,10 +1172,23 @@ class PlaywrightMcpController {
       session.page = fallbackPage;
     }
 
-    const settleMs = Number.isInteger(options.settleMs)
-      ? Math.min(1000, Math.max(0, options.settleMs))
-      : 0;
-    if (settleMs > 0) await waitForRetry(settleMs, options.signal);
+    const snapshotPurpose = String(options.purpose || "");
+    const needsStableSnapshot = [
+      "goal_verification_preflight",
+      "goal_verification_refresh",
+      "navigation_confirmation",
+      "navigation_failure_recovery",
+      "visual_click_post_click_verification",
+    ].includes(snapshotPurpose);
+    const pageReadyState = await session.page.evaluate(
+      () => document.readyState,
+    );
+    if (pageReadyState === "loading") {
+      await this.waitForPageReady(session.page, options.signal);
+    }
+    if (needsStableSnapshot) {
+      await this.waitForDomQuiet(session.page, options.signal);
+    }
 
     const snapshotOptions = {};
     if (typeof options.target === "string" && options.target) {
@@ -1004,6 +1199,7 @@ class PlaywrightMcpController {
     }
 
     let snapshotText;
+    let snapshotUrl = session.page.url();
     try {
       snapshotText = await this.callTool(
         session,
@@ -1030,7 +1226,70 @@ class PlaywrightMcpController {
       }
       throw error;
     }
+    if (session.page.url() !== snapshotUrl) {
+      await this.waitForPageReady(session.page, options.signal);
+      await this.waitForDomQuiet(session.page, options.signal);
+      snapshotUrl = session.page.url();
+      snapshotText = await this.callTool(
+        session,
+        "browser_snapshot",
+        snapshotOptions,
+        { signal: options.signal },
+      );
+      if (session.page.url() !== snapshotUrl) {
+        throw new Error(
+          "The active page kept navigating while its fresh snapshot was collected.",
+        );
+      }
+    }
     const parsed = parsePlaywrightSnapshot(snapshotText);
+    const domInspection = await inspectVisibleDomControls(session.page);
+    const accessibleControlKeys = new Set(
+      parsed.elements.map((element) =>
+        [
+          element.kind,
+          String(element.label || "").trim().toLowerCase(),
+          String(element.href || "").trim().toLowerCase(),
+          String(element.placeholder || "").trim().toLowerCase(),
+        ].join("\u0000"),
+      ),
+    );
+    const supplementalControls = domInspection.controls.filter((element) =>
+      !accessibleControlKeys.has(
+        [
+          element.kind,
+          element.label.trim().toLowerCase(),
+          element.href.trim().toLowerCase(),
+          element.placeholder.trim().toLowerCase(),
+        ].join("\u0000"),
+      ),
+    );
+    const elements = parsed.elements.slice();
+    for (const control of supplementalControls) {
+      if (elements.length >= DOM_INSPECTION_MAX_CONTROLS) break;
+      elements.push({
+        id: elements.length,
+        ref: `d${control.frameIndex}_${control.domIndex}`,
+        kind: control.kind,
+        label: control.label,
+        href: control.href,
+        placeholder: control.placeholder,
+      });
+    }
+    if (supplementalControls.length) {
+      console.info(
+        `[Playwright MCP] ${JSON.stringify({
+          event: "dom_inspection",
+          url: session.page.url(),
+          frameCount: Math.min(
+            session.page.frames().length,
+            DOM_INSPECTION_MAX_FRAMES,
+          ),
+          discovered: domInspection.controls.length,
+          supplemental: elements.length - parsed.elements.length,
+        })}`,
+      );
+    }
     const cleanedText = sanitizePageText(snapshotText).slice(0, 14000);
     const navigationResponse = session.mainFrameHttpStatus.get(session.page);
 
@@ -1042,9 +1301,12 @@ class PlaywrightMcpController {
         navigationResponse?.url === session.page.url()
           ? navigationResponse.status
           : null,
-      elements: parsed.elements,
-      hasSensitiveControl: parsed.hasSensitiveControl,
-      hasSensitivePaymentControl: parsed.hasSensitivePaymentControl,
+      elements,
+      hasSensitiveControl:
+        parsed.hasSensitiveControl || domInspection.hasSensitiveControl,
+      hasSensitivePaymentControl:
+        parsed.hasSensitivePaymentControl ||
+        domInspection.hasSensitivePaymentControl,
     };
   }
 
@@ -1075,6 +1337,142 @@ class PlaywrightMcpController {
     } finally {
       if (abortListener) signal.removeEventListener("abort", abortListener);
     }
+  }
+
+  async waitForDomQuiet(page, signal) {
+    throwIfAborted(signal);
+    const quietMs = 250;
+    const maxWaitMs = 1500;
+    let abortListener;
+    try {
+      return await Promise.race([
+        page.evaluate(
+          ({ quietMs: quietPeriod, maxWaitMs: maximumWait }) =>
+            new Promise((resolve) => {
+              const root = document.documentElement || document;
+              let quietTimer;
+              let finished = false;
+              const finish = (stable) => {
+                if (finished) return;
+                finished = true;
+                observer.disconnect();
+                clearTimeout(quietTimer);
+                clearTimeout(maxTimer);
+                resolve({ stable });
+              };
+              const resetQuietTimer = () => {
+                clearTimeout(quietTimer);
+                quietTimer = setTimeout(
+                  () => finish(true),
+                  quietPeriod,
+                );
+              };
+              const observer = new MutationObserver(resetQuietTimer);
+              observer.observe(root, {
+                attributes: true,
+                childList: true,
+                characterData: true,
+                subtree: true,
+              });
+              const maxTimer = setTimeout(
+                () => finish(false),
+                maximumWait,
+              );
+              resetQuietTimer();
+            }),
+          { quietMs, maxWaitMs },
+        ),
+        new Promise((_, reject) => {
+          abortListener = () => {
+            const error = new Error("The browser operation was cancelled.");
+            error.name = "AbortError";
+            reject(error);
+          };
+          signal?.addEventListener("abort", abortListener, { once: true });
+          if (signal?.aborted) abortListener();
+        }),
+      ]);
+    } finally {
+      if (abortListener) signal?.removeEventListener("abort", abortListener);
+    }
+  }
+
+  async synchronizePageState(session, { previousUrl, actionId, signal } = {}) {
+    throwIfAborted(signal);
+    const page = session?.pendingPage || session?.page;
+    if (!page || page.isClosed()) {
+      throw new Error("There is no active browser page to synchronize.");
+    }
+
+    const popupDetected = page !== session.page;
+    let navigationDetected = popupDetected || page.url() !== previousUrl;
+    if (navigationDetected) {
+      try {
+        await this.waitForPageReady(page, signal);
+      } catch (error) {
+        if (error?.name === "AbortError") throw error;
+        error.mayHaveCompleted = true;
+        error.code = "PAGE_STATE_SYNC_TIMEOUT";
+        throw error;
+      }
+    }
+
+    let domState = await this.waitForDomQuiet(page, signal);
+    if (!navigationDetected && page.url() !== previousUrl) {
+      navigationDetected = true;
+      try {
+        await this.waitForPageReady(page, signal);
+        domState = await this.waitForDomQuiet(page, signal);
+      } catch (error) {
+        if (error?.name === "AbortError") throw error;
+        error.mayHaveCompleted = true;
+        error.code = "PAGE_STATE_SYNC_TIMEOUT";
+        throw error;
+      }
+    }
+    const pageStateStabilized = domState?.stable === true;
+    const result = {
+      navigationDetected,
+      popupDetected,
+      pageStateStabilized,
+      currentUrl: page.url(),
+    };
+    const currentUrlForLog = (() => {
+      try {
+        const url = new URL(result.currentUrl);
+        if (url.origin === "null") return `${url.protocol}${url.pathname}`;
+        return `${url.origin}${url.pathname}`;
+      } catch {
+        return "";
+      }
+    })();
+    const eventDetails = {
+      timestamp: new Date().toISOString(),
+      actionId: actionId || null,
+      popupDetected,
+      pageStateStabilized,
+      url: currentUrlForLog,
+    };
+    if (navigationDetected) {
+      console.info(
+        `[Playwright MCP] ${JSON.stringify({
+          event: "navigation_detected",
+          ...eventDetails,
+        })}`,
+      );
+    }
+    console.info(
+      `[Playwright MCP] ${JSON.stringify({
+        event: pageStateStabilized
+          ? "page_state_stabilized"
+          : "page_state_stabilization_timeout",
+        ...eventDetails,
+        reason: pageStateStabilized
+          ? null
+          : "dom_remained_active_until_timeout",
+      })}`,
+    );
+    return result;
   }
 
   async captureViewportScreenshot(session, { signal } = {}) {
@@ -1313,6 +1711,9 @@ class PlaywrightMcpController {
     session,
     { plan, target, interactionStrategy = "dom", signal },
   ) {
+    const previousUrl = session?.page?.isClosed()
+      ? ""
+      : session?.page?.url() || "";
     let description;
     switch (plan?.type) {
       case "navigate":
@@ -1324,10 +1725,191 @@ class PlaywrightMcpController {
         );
         description = `Navigated to ${new URL(plan.url).hostname}.`;
         break;
+      case "back":
+        await this.callTool(
+          session,
+          "browser_navigate_back",
+          {},
+          { retrySafe: false, signal },
+        );
+        description = "Went back one page in the current browser tab.";
+        break;
       case "click":
       case "type":
         if (isSensitiveTarget(target?.label)) {
           throw new Error("Jarvis cannot interact with credential or payment fields.");
+        }
+        if (interactionStrategy === "dom-inspection") {
+          const page = session?.page;
+          if (!page || page.isClosed()) {
+            throw new Error("There is no active page for DOM inspection.");
+          }
+          const inspected = await inspectVisibleDomControls(page);
+          const domRef = String(target?.ref || "").match(/^d(\d+)_(\d+)$/);
+          const matches = inspected.controls.filter((control) => {
+            if (
+              control.kind !== target?.kind ||
+              control.label !== String(target?.label || "").trim() ||
+              (target?.href && control.href !== target.href) ||
+              (target?.placeholder &&
+                control.placeholder !== target.placeholder)
+            ) {
+              return false;
+            }
+            return !domRef ||
+              (control.frameIndex === Number(domRef[1]) &&
+                control.domIndex === Number(domRef[2]));
+          });
+          if (matches.length !== 1) {
+            throw new Error(
+              `DOM inspection found ${matches.length} visible ${target?.kind || "interactive"} targets named ${JSON.stringify(target?.label || "")}; exactly one is required.`,
+            );
+          }
+          const inspectedTarget = matches[0];
+          const frame = page.frames()[inspectedTarget.frameIndex];
+          if (!frame || frame.isDetached()) {
+            throw new Error("The DOM-inspected frame is no longer available.");
+          }
+          const locator = frame
+            .locator(DOM_INSPECTION_SELECTOR)
+            .nth(inspectedTarget.domIndex);
+          if (
+            (await locator.count()) !== 1 ||
+            !(await locator.isVisible()) ||
+            !(await locator.isEnabled())
+          ) {
+            throw new Error(
+              "The DOM-inspected target changed or is no longer actionable.",
+            );
+          }
+          const currentMetadata = await locator.evaluate((element) => {
+            const tag = String(element.tagName || "").toLowerCase();
+            const role = String(element.getAttribute("role") || "").toLowerCase();
+            const inputType =
+              tag === "input"
+                ? String(element.getAttribute("type") || "text").toLowerCase()
+                : "";
+            const labels = Array.from(element.labels || [])
+              .map((label) => String(label.innerText || label.textContent || "").trim())
+              .filter(Boolean);
+            const labelledBy = String(
+              element.getAttribute("aria-labelledby") || "",
+            )
+              .split(/\s+/)
+              .map((id) => element.ownerDocument.getElementById(id))
+              .filter(Boolean)
+              .map((label) => String(label.innerText || label.textContent || "").trim())
+              .filter(Boolean);
+            const labelCandidates = [
+              labelledBy.join(" "),
+              element.getAttribute("aria-label"),
+              labels.join(" "),
+              element.getAttribute("title"),
+              element.getAttribute("placeholder"),
+              element.getAttribute("alt"),
+              ["button", "submit", "reset"].includes(inputType)
+                ? element.value
+                : "",
+              element.innerText,
+              element.textContent,
+            ];
+            const currentLabel =
+              labelCandidates
+                .map((value) => String(value || "").replace(/\s+/g, " ").trim())
+                .find(Boolean) || "";
+            const roleKinds = {
+              button: "button",
+              checkbox: "checkbox",
+              combobox: "select",
+              link: "link",
+              menuitem: "menuitem",
+              option: "option",
+              radio: "radio",
+              searchbox: "input",
+              switch: "switch",
+              tab: "tab",
+              textbox: "input",
+            };
+            let kind = roleKinds[role] || "";
+            if (!kind && (tag === "a" || tag === "area")) kind = "link";
+            if (!kind && ["button", "summary"].includes(tag)) kind = "button";
+            if (
+              !kind &&
+              tag === "input" &&
+              ["button", "submit", "reset"].includes(inputType)
+            ) {
+              kind = "button";
+            }
+            if (
+              !kind &&
+              (tag === "input" ||
+                tag === "textarea" ||
+                element.isContentEditable)
+            ) {
+              kind = "input";
+            }
+            if (!kind && tag === "select") kind = "select";
+            if (!kind && (element.hasAttribute("onclick") || element.hasAttribute("tabindex"))) {
+              kind = "button";
+            }
+            return {
+              kind,
+              label: currentLabel.slice(0, 180),
+              href: tag === "a" ? String(element.href || "").slice(0, 2048) : "",
+              placeholder: String(element.getAttribute("placeholder") || "").slice(0, 180),
+            };
+          });
+          if (
+            currentMetadata.kind !== inspectedTarget.kind ||
+            currentMetadata.label !== inspectedTarget.label ||
+            currentMetadata.href !== inspectedTarget.href ||
+            currentMetadata.placeholder !== inspectedTarget.placeholder
+          ) {
+            throw new Error(
+              "The DOM-inspected target changed after it was identified.",
+            );
+          }
+          if (plan.type === "click") {
+            try {
+              await locator.click({ timeout: this.timeouts.action });
+            } catch (error) {
+              if (isTimeoutError(error)) {
+                const uncertain = new Error(
+                  "The DOM-inspected click timed out and may have completed.",
+                  { cause: error },
+                );
+                uncertain.mayHaveCompleted = true;
+                throw uncertain;
+              }
+              throw error;
+            }
+            description = `Clicked ${target.label} after inspecting the current DOM.`;
+          } else if (plan.type === "type") {
+            if (inspectedTarget.kind !== "input") {
+              throw new Error(
+                "DOM-inspected text entry requires a visible input control.",
+              );
+            }
+            const inputMetadata = await locator.evaluate((element) => ({
+              inputType:
+                String(element.tagName || "").toLowerCase() === "input"
+                  ? String(element.getAttribute("type") || "text").toLowerCase()
+                  : "",
+              autocomplete: String(
+                element.getAttribute("autocomplete") || "",
+              ),
+            }));
+            if (isSensitiveInputMetadata(inputMetadata)) {
+              throw new Error(
+                "Jarvis cannot enter credentials or payment information.",
+              );
+            }
+            await locator.fill(plan.value, {
+              timeout: this.timeouts.action,
+            });
+            description = `Entered text in ${target.label} after inspecting the current DOM.`;
+          }
+          break;
         }
         if (interactionStrategy === "accessibility") {
           const roles = accessibleRolesForTarget(target);
@@ -1467,7 +2049,18 @@ class PlaywrightMcpController {
         throw new Error(`Unsupported Playwright MCP action: ${plan?.type || "unknown"}.`);
     }
 
-    return { success: true, description };
+    let stateSync;
+    try {
+      stateSync = await this.synchronizePageState(session, {
+        previousUrl,
+        actionId: plan?.actionId,
+        signal,
+      });
+    } catch (error) {
+      if (error?.name !== "AbortError") error.mayHaveCompleted = true;
+      throw error;
+    }
+    return { success: true, description, stateSync };
   }
 
   async getTaskDownloads(session, { signal } = {}) {

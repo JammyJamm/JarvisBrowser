@@ -123,6 +123,67 @@ async function runSmokeTest() {
     page.on("pageerror", (err) => pageErrors.push(err.message));
     page.on("dialog", (dialog) => dialog.accept());
     await page.addInitScript(() => {
+      const localNow = new Date();
+      const dateKey = [
+        localNow.getFullYear(),
+        String(localNow.getMonth() + 1).padStart(2, "0"),
+        String(localNow.getDate()).padStart(2, "0"),
+      ].join("-");
+      const nowMs = Date.now();
+      if (sessionStorage.getItem("__testOfficeAutoStart") !== "true") {
+        localStorage.setItem(
+          "jarvis.office.attendance",
+          JSON.stringify({
+            [dateKey]: {
+              date: dateKey,
+              targetMinutes: 510,
+              elapsedSeconds: 50000,
+              sessions: [
+                {
+                  start: new Date(nowMs - 2 * 60 * 60 * 1000).toISOString(),
+                  end: new Date(nowMs - 2 * 60 * 60 * 1000 + 20 * 60 * 1000).toISOString(),
+                  durationSeconds: 9999,
+                  active: false,
+                },
+                {
+                  start: new Date(nowMs - 60000).toISOString(),
+                  end: new Date(nowMs - 30000).toISOString(),
+                  durationSeconds: 30,
+                  active: true,
+                },
+              ],
+            },
+          }),
+        );
+      }
+      window.__officeConfigSaves = [];
+      window.officeTimerAPI = {
+        getConfig: async () => ({
+          success: true,
+          exists: true,
+          config: {
+            officeNetworks: ["OPPO Reno6 5G"],
+            defaultTargetMinutes: 510,
+            autoStartOnOfficeNetwork: true,
+          },
+        }),
+        saveConfig: async (config) => {
+          window.__officeConfigSaves.push(config);
+          return { success: true, config };
+        },
+        getDay: async () => ({ success: true, record: null }),
+        saveDay: async () => ({ success: true }),
+        getNetwork: async () => ({
+          connected: true,
+          type: "wifi",
+          name: "CS-B5F-AP",
+          ssid: "CS-B5F-AP",
+          profile: "CS-B5F-AP",
+          identifiers: ["CS-B5F-AP"],
+        }),
+        onNetworkChanged: () => () => {},
+        onPowerEvent: () => () => {},
+      };
       const records = [];
       window.financeKadanAPI = {
         list: async () => records.map((record) => ({ ...record })),
@@ -182,9 +243,22 @@ async function runSmokeTest() {
       };
       window.__taskRequests = [];
       window.__paymentApprovals = [];
+      window.__clearConversationRequests = 0;
+      window.__confirmCalls = [];
+      window.confirm = (message) => {
+        window.__confirmCalls.push(message);
+        return true;
+      };
       window.__agentTaskProgress = () => {};
       window.__paymentApprovalRequired = () => {};
       window.pageAgentAPI = {
+        getConversationState: async () => ({
+          messages: [],
+        }),
+        clearConversation: async () => {
+          window.__clearConversationRequests += 1;
+          return { state: { messages: [] }, warnings: [] };
+        },
         getOllamaConfig: async () => ({
           baseUrl: "https://ollama.vpn.example",
           model: "qwen3.5:4b",
@@ -260,6 +334,109 @@ async function runSmokeTest() {
     } else {
       await waitForUi();
     }
+    await page.waitForFunction(() =>
+      document
+        .getElementById("statusbarOfficeElapsed")
+        ?.title.includes("tracked"),
+    );
+    assert.strictEqual(
+      await page.locator(".statusbar-office-timing").getAttribute("aria-label"),
+      "Office timing",
+    );
+    assert.match(
+      await page.locator(".statusbar-office-timing").innerText(),
+      /Office\s+Start\s+.+Timer\s+00:21:\d{2}\s+End\s+.+/s,
+    );
+    const officeFooterBounds = await page.evaluate(() => {
+      const footer = document.querySelector(".statusbar").getBoundingClientRect();
+      const timing = document
+        .querySelector(".statusbar-office-timing")
+        .getBoundingClientRect();
+      return { footerRight: footer.right, timingRight: timing.right };
+    });
+    assert(officeFooterBounds.timingRight <= officeFooterBounds.footerRight);
+    await page.setViewportSize({ width: 390, height: 800 });
+    const compactOfficeFooterBounds = await page.evaluate(() => {
+      const footer = document.querySelector(".statusbar").getBoundingClientRect();
+      const timing = document
+        .querySelector(".statusbar-office-timing")
+        .getBoundingClientRect();
+      return { footerRight: footer.right, timingRight: timing.right };
+    });
+    assert(compactOfficeFooterBounds.timingRight <= compactOfficeFooterBounds.footerRight);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => {
+      sessionStorage.setItem("__testOfficeAutoStart", "true");
+      localStorage.removeItem("jarvis.office.attendance");
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() =>
+      Boolean(window.jarvisCore && window.browserAPI),
+    );
+    await page.waitForFunction(() => {
+      const start = document.getElementById("statusbarOfficeStart")?.textContent;
+      const elapsed = document.getElementById("statusbarOfficeElapsed")?.textContent;
+      return start && start !== "--:--" && elapsed && elapsed !== "00:00:00";
+    });
+    assert(
+      await page.evaluate(() =>
+        window.__officeConfigSaves.some((config) =>
+          config.officeNetworks.includes("CS-B5F-AP"),
+        ),
+      ),
+      "The default office network should be migrated into a saved config that omitted it",
+    );
+    assert.notStrictEqual(
+      await page.locator("#statusbarOfficeEnd").textContent(),
+      "--:--",
+      "Automatic office start should provide an estimated end time",
+    );
+    await page.evaluate(() =>
+      sessionStorage.removeItem("__testOfficeAutoStart"),
+    );
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() =>
+      Boolean(window.jarvisCore && window.browserAPI),
+    );
+    await page.waitForFunction(() =>
+      document
+        .getElementById("statusbarOfficeElapsed")
+        ?.title.includes("tracked"),
+    );
+    await page.locator(".assistant-shortcut").click();
+    await page.waitForFunction(
+      () => !document.getElementById("browserAssistantPanel").hidden,
+    );
+    assert.strictEqual(
+      await page.locator("#clearAgentHistoryBtn").getAttribute("aria-label"),
+      "Clear conversation and history",
+    );
+    assert.strictEqual(
+      await page.locator("#clearAgentHistoryBtn").getAttribute("title"),
+      "Clear conversation and history",
+    );
+    assert.strictEqual(
+      await page.evaluate(
+        () =>
+          document.getElementById("stopAgentTaskBtn").nextElementSibling?.id,
+      ),
+      "clearAgentHistoryBtn",
+    );
+    assert.strictEqual(await page.locator("#clearAgentHistoryBtn").isVisible(), true);
+    await page.locator("#clearAgentHistoryBtn").click();
+    await page.waitForFunction(() => window.__clearConversationRequests === 1);
+    assert.match(
+      await page.evaluate(() => window.__confirmCalls.at(-1)),
+      /clear conversation and history/i,
+    );
+    assert.strictEqual(await page.locator(".agent-task-card").count(), 0);
+    assert.match(await page.textContent("#statusText"), /Ready when you are/);
+    console.log("Browser Agent clear-history UI regression passed");
+    await page.locator("#closeBrowserAssistant").click();
+    await page.waitForFunction(
+      () => document.getElementById("browserAssistantPanel").hidden,
+    );
+
     const themeSnapshot = () =>
       page.evaluate(() => ({
         theme: document.body.dataset.theme,

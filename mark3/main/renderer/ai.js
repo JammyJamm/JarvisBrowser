@@ -11,6 +11,7 @@
   const input = document.getElementById("cmd");
   const submitButton = document.getElementById("submitCmdBtn");
   const stopButton = document.getElementById("stopAgentTaskBtn");
+  const clearHistoryButton = document.getElementById("clearAgentHistoryBtn");
   const taskTimer = document.getElementById("agentTaskTimer");
   const taskLog = document.getElementById("assistantConversation");
   const ollamaConnectionStatus = document.getElementById("ollamaConnectionStatus");
@@ -52,6 +53,7 @@
   let pendingApproval = null;
   let pendingHumanVerification = null;
   let lastOllamaHealthResult = "";
+  let uiGeneration = 0;
   const taskCards = new Map();
 
   function formatTaskDuration(milliseconds) {
@@ -195,6 +197,7 @@
     if (logs) {
       const entry = document.createElement("div");
       entry.className = "log-entry";
+      entry.dataset.source = "browser-agent";
       entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
       if (details) {
         const pre = document.createElement("pre");
@@ -264,6 +267,34 @@
     };
     taskCards.set(taskId, task);
     return task;
+  }
+
+  function renderConversationState(state) {
+    if (!taskLog) return;
+    taskLog.replaceChildren();
+    taskCards.clear();
+    for (const message of state?.messages || []) {
+      if (!["user", "assistant"].includes(message.role)) continue;
+      const article = document.createElement("article");
+      article.className =
+        `agent-conversation-message agent-conversation-message-${message.role}`;
+      article.dataset.messageId = String(message.id || "");
+      const paragraph = document.createElement("p");
+      paragraph.textContent = String(message.content || "");
+      article.appendChild(paragraph);
+      taskLog.appendChild(article);
+    }
+    taskLog.scrollTop = taskLog.scrollHeight;
+  }
+
+  async function restoreConversationState() {
+    if (typeof window.pageAgentAPI?.getConversationState !== "function") return;
+    try {
+      const state = await window.pageAgentAPI.getConversationState();
+      if (!isExecuting && taskCards.size === 0) renderConversationState(state);
+    } catch (error) {
+      logToPanel("Could not restore Browser Agent conversation history", error?.message || error);
+    }
   }
 
   function addTaskOcrEvidence(task, progress) {
@@ -775,10 +806,11 @@
 
   async function resumeAfterHumanVerification() {
     const request = pendingHumanVerification;
-    if (!request) return;
-    pendingHumanVerification = null;
+    if (!request || request.recheckRequested) return;
+    request.recheckRequested = true;
     if (resumeHumanVerificationButton) {
       resumeHumanVerificationButton.disabled = true;
+      resumeHumanVerificationButton.textContent = "Checking page…";
     }
 
     async function openHumanVerificationViewer() {
@@ -812,10 +844,17 @@
         throw new Error("Manual verification resume is unavailable.");
       }
       await respond(request.requestId, true);
-      if (humanVerificationPanel) humanVerificationPanel.hidden = true;
-      setStatus("Rechecking the page before continuing…", "working");
+      request.recheckRequested = false;
+      if (resumeHumanVerificationButton) {
+        resumeHumanVerificationButton.disabled = false;
+        resumeHumanVerificationButton.textContent =
+          request.type === "human_verification"
+            ? "I finished verification — check again"
+            : "Access is restored — check again";
+      }
+      setStatus("Checking fresh page evidence before continuing…", "working");
     } catch (error) {
-      pendingHumanVerification = request;
+      request.recheckRequested = false;
       setStatus(
         error?.message || "Could not resume after manual verification.",
         "error",
@@ -824,9 +863,12 @@
         "Verification resume failed",
         error?.message || error,
       );
-    } finally {
       if (resumeHumanVerificationButton) {
         resumeHumanVerificationButton.disabled = false;
+        resumeHumanVerificationButton.textContent =
+          request.type === "human_verification"
+            ? "I finished verification — resume"
+            : "Access is restored — resume";
       }
     }
   }
@@ -872,6 +914,7 @@
       return;
     }
 
+    const generation = uiGeneration;
     const taskId = createTaskId();
     activeTaskId = taskId;
     isExecuting = true;
@@ -896,6 +939,7 @@
         searchEngineId: String(settings.defaultSearchEngine || "google"),
         customSearchUrl: String(settings.customSearchUrl || "").slice(0, 2048),
       });
+      if (generation !== uiGeneration) return;
       if (!result || (!result.success && !result.taskState)) {
         throw new Error(result?.error || "The browser task did not complete.");
       }
@@ -953,6 +997,7 @@
         result.reply || "The requested outcome could not be verified.",
       );
     } catch (error) {
+      if (generation !== uiGeneration) return;
       const cancelled = error?.name === "AbortError";
       if (task) {
         task.status.textContent = cancelled ? "Task stopped." : "Task failed.";
@@ -977,17 +1022,19 @@
       );
       logToPanel(cancelled ? "Task stopped" : "Task failed", error?.message || error);
     } finally {
-      stopTaskTimer();
-      pendingApproval = null;
-      if (approvalPanel) approvalPanel.hidden = true;
-      pendingHumanVerification = null;
-      if (humanVerificationPanel) humanVerificationPanel.hidden = true;
-      if (submitButton) submitButton.disabled = false;
-      if (stopButton) stopButton.hidden = true;
-      isExecuting = false;
-      activeTaskId = "";
-      if (input) input.focus();
-      if (taskLog) taskLog.scrollTop = taskLog.scrollHeight;
+      if (generation === uiGeneration) {
+        stopTaskTimer();
+        pendingApproval = null;
+        if (approvalPanel) approvalPanel.hidden = true;
+        pendingHumanVerification = null;
+        if (humanVerificationPanel) humanVerificationPanel.hidden = true;
+        if (submitButton) submitButton.disabled = false;
+        if (stopButton) stopButton.hidden = true;
+        isExecuting = false;
+        activeTaskId = "";
+        if (input) input.focus();
+        if (taskLog) taskLog.scrollTop = taskLog.scrollHeight;
+      }
     }
   }
 
@@ -1008,6 +1055,69 @@
     }
   }
 
+  async function clearConversationHistory() {
+    if (
+      typeof window.pageAgentAPI?.clearConversation !== "function" ||
+      !window.confirm("Clear conversation and history? This cannot be undone.")
+    ) {
+      return;
+    }
+    const generation = ++uiGeneration;
+    if (clearHistoryButton) clearHistoryButton.disabled = true;
+    if (submitButton) submitButton.disabled = true;
+    if (input) input.disabled = true;
+    isExecuting = true;
+    setStatus("Stopping the agent and clearing conversation history…", "working");
+    try {
+      const result = await window.pageAgentAPI.clearConversation();
+      if (generation !== uiGeneration) return;
+      taskLog?.replaceChildren();
+      taskCards.clear();
+      document
+        .querySelectorAll('#logs .log-entry[data-source="browser-agent"]')
+        .forEach((entry) => entry.remove());
+      pendingApproval = null;
+      pendingHumanVerification = null;
+      if (approvalPanel) approvalPanel.hidden = true;
+      if (humanVerificationPanel) humanVerificationPanel.hidden = true;
+      if (input) input.value = "";
+      activeTaskId = "";
+      isExecuting = false;
+      if (input) input.disabled = false;
+      taskStartedAt = 0;
+      stopTaskTimer();
+      if (taskTimer) {
+        taskTimer.hidden = true;
+        taskTimer.textContent = "";
+      }
+      if (stopButton) stopButton.hidden = true;
+      if (submitButton) submitButton.disabled = false;
+      setStatus(
+        result?.warnings?.length
+          ? `Conversation cleared. ${result.warnings.join(" ")}`
+          : "Ready when you are",
+        result?.warnings?.length ? "error" : "ready",
+      );
+      input?.focus();
+    } catch (error) {
+      if (generation !== uiGeneration) return;
+      activeTaskId = "";
+      isExecuting = false;
+      if (input) input.disabled = false;
+      if (stopButton) stopButton.hidden = true;
+      if (submitButton) submitButton.disabled = false;
+      setStatus(
+        error?.message || "Could not clear conversation and history.",
+        "error",
+      );
+      logToPanel("Conversation history could not be cleared", error?.message || error);
+    } finally {
+      if (generation === uiGeneration && clearHistoryButton) {
+        clearHistoryButton.disabled = false;
+      }
+    }
+  }
+
   window.pageAgentAPI?.onTaskProgress?.(handleTaskProgress);
   window.pageAgentAPI?.onHumanVerificationRequired?.(showHumanVerification);
   const subscribeToApproval =
@@ -1023,6 +1133,9 @@
   });
 
   stopButton?.addEventListener("click", stopCurrentTask);
+  clearHistoryButton?.addEventListener("click", () => {
+    void clearConversationHistory();
+  });
   checkOllamaConnectionButton?.addEventListener("click", () => {
     void checkOllamaConnection();
   });
@@ -1054,6 +1167,7 @@
 
   window.handleAISubmit = handleUserTask;
   window.executeUserCommand = handleUserTask;
+  void restoreConversationState();
   void checkOllamaConnection();
 
   if (window.aiState) {

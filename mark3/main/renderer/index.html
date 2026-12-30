@@ -486,6 +486,9 @@
                           spellcheck="false"
                         ></textarea>
                         <button id="stopAgentTaskBtn" type="button" class="subtle-button" hidden>Stop</button>
+                        <button id="clearAgentHistoryBtn" type="button" class="subtle-button clear-agent-history-btn" title="Clear conversation and history" aria-label="Clear conversation and history">
+                          <span class="feather-icon" data-feather="trash-2" aria-hidden="true"></span>
+                        </button>
                         <button id="submitCmdBtn" type="button" class="cmd-send-btn" title="Run browser task" aria-label="Run browser task">
                           <span class="feather-icon" data-feather="send" aria-hidden="true"></span>
                         </button>
@@ -1085,9 +1088,12 @@
             <span class="statusbar-item statusbar-branch"><span class="statusbar-icon feather-icon" data-feather="git-branch" aria-hidden="true"></span><span>main</span></span>
           </div>
           <div class="statusbar-right">
-            <span class="statusbar-item"><span>Start at:</span><time id="statusbarOfficeStart">--:--</time></span>
-            <span class="statusbar-item statusbar-office-elapsed" aria-label="Office timer elapsed"><span class="statusbar-icon statusbar-office-dot" aria-hidden="true"></span><time id="statusbarOfficeElapsed">00:00:00</time></span>
-            <span class="statusbar-item"><span>End at:</span><time id="statusbarOfficeEnd">--:--</time></span>
+            <div class="statusbar-office-timing" role="group" aria-label="Office timing">
+              <span class="statusbar-office-label">Office</span>
+              <span class="statusbar-item statusbar-office-time" aria-label="Office start time"><span class="statusbar-office-caption">Start</span><time id="statusbarOfficeStart">--:--</time></span>
+              <span class="statusbar-item statusbar-office-elapsed" aria-label="Office timer elapsed"><span class="statusbar-icon statusbar-office-dot" aria-hidden="true"></span><span class="statusbar-office-caption">Timer</span><time id="statusbarOfficeElapsed">00:00:00</time></span>
+              <span class="statusbar-item statusbar-office-time" aria-label="Estimated office end time"><span class="statusbar-office-caption">End</span><time id="statusbarOfficeEnd">--:--</time></span>
+            </div>
             <button id="statusbarOfficeNetwork" class="statusbar-item statusbar-network" type="button" aria-label="Office network settings" title="Manage office network and timer">
               <span class="statusbar-icon feather-icon" data-feather="wifi" aria-hidden="true"></span>
               <span id="statusbarOfficeNetworkName">Checking...</span>

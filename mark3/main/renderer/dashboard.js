@@ -1132,15 +1132,19 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
   function normalizeOfficeConfig(raw) {
     const src = raw && typeof raw === "object" ? raw : {};
     const hasExplicit = Array.isArray(src.officeNetworks);
-    const networks = hasExplicit
-      ? Array.from(
-          new Set(
-            src.officeNetworks
-              .map((n) => String(n || "").trim())
-              .filter(Boolean),
-          ),
-        )
-      : [...DEFAULT_OFFICE_CONFIG.officeNetworks];
+    const networks = [];
+    const seenNetworks = new Set();
+    for (const network of [
+      ...DEFAULT_OFFICE_CONFIG.officeNetworks,
+      ...(hasExplicit ? src.officeNetworks : []),
+    ]) {
+      const name = String(network || "").trim();
+      const normalizedName = name.toLowerCase();
+      if (name && !seenNetworks.has(normalizedName)) {
+        networks.push(name);
+        seenNetworks.add(normalizedName);
+      }
+    }
     return {
       officeNetworks: networks,
       defaultTargetMinutes: Number(src.defaultTargetMinutes) === 420 ? 420 : 510,
@@ -1182,6 +1186,33 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
 
   function formatTargetShort(targetMinutes) {
     return Number(targetMinutes) === 420 ? "7h 00m" : "8h 30m";
+  }
+
+  function getTrackedOfficeSeconds(record, nowMs = Date.now()) {
+    const targetSeconds = Math.max(0, Number(record.targetMinutes) || 0) * 60;
+    const sessions = Array.isArray(record.sessions) ? record.sessions : [];
+    const validSessions = sessions.filter((session) =>
+      Number.isFinite(Date.parse(session.start)),
+    );
+    if (!validSessions.length) {
+      return Math.min(
+        targetSeconds,
+        Math.max(0, Math.floor(Number(record.elapsedSeconds) || 0)),
+      );
+    }
+
+    const elapsedSeconds = validSessions.reduce((total, session) => {
+      const startMs = Date.parse(session.start);
+      const endMs =
+        session.active === true
+          ? nowMs
+          : Date.parse(session.end);
+      const durationSeconds = Number.isFinite(endMs)
+        ? Math.floor((endMs - startMs) / 1000)
+        : Number(session.durationSeconds) || 0;
+      return total + Math.max(0, Math.floor(durationSeconds));
+    }, 0);
+    return Math.min(targetSeconds, elapsedSeconds);
   }
 
   function getOfficeRecord(dateKey = formatDateKey(new Date())) {
@@ -1379,17 +1410,8 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const todayKey = officeState.activeDateKey || formatDateKey(new Date());
     const rec = getOfficeRecord(todayKey);
     const nowMs = Date.now();
-    if (officeState.isRunning) {
-      const firstSession = rec.sessions.find((session) => Number.isFinite(Date.parse(session.start)));
-      const startMs = firstSession ? Date.parse(firstSession.start) : NaN;
-      if (Number.isFinite(startMs)) {
-        rec.elapsedSeconds = Math.min(
-          rec.targetMinutes * 60,
-          Math.max(0, Math.floor((nowMs - startMs) / 1000)),
-        );
-      }
-    }
     flushActiveSession(rec, false);
+    rec.elapsedSeconds = getTrackedOfficeSeconds(rec, nowMs);
 
     officeState.isRunning = false;
     officeState.lastTickMs = nowMs;
@@ -1502,17 +1524,10 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     if (officeState.isRunning) {
       officeState.lastTickMs = nowMs;
       const rec = getOfficeRecord(currentKey);
-      const firstSession = rec.sessions.find((session) => Number.isFinite(Date.parse(session.start)));
-      const startMs = firstSession ? Date.parse(firstSession.start) : NaN;
       const targetSecs = rec.targetMinutes * 60;
 
-      if (Number.isFinite(startMs)) {
-        rec.elapsedSeconds = Math.min(
-          targetSecs,
-          Math.max(0, Math.floor((nowMs - startMs) / 1000)),
-        );
-      }
-
+      flushActiveSession(rec, true);
+      rec.elapsedSeconds = getTrackedOfficeSeconds(rec, nowMs);
       const completed = rec.elapsedSeconds >= targetSecs;
       flushActiveSession(rec, !completed);
       setOfficeRecord(currentKey, rec);
@@ -1549,14 +1564,12 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const firstSession = rec.sessions.find((session) => Number.isFinite(Date.parse(session.start)));
     const startedAt = firstSession ? new Date(firstSession.start) : null;
     const nowMs = Date.now();
-    const elapsedSeconds = officeState.isRunning && startedAt
-      ? Math.min(targetSecs, Math.max(0, Math.floor((nowMs - startedAt.getTime()) / 1000)))
-      : Math.min(targetSecs, rec.elapsedSeconds);
+    const elapsedSeconds = getTrackedOfficeSeconds(rec, nowMs);
     const remainingSecs = targetSecs - elapsedSeconds;
     const completed = remainingSecs <= 0;
     const pct = Math.min(100, (elapsedSeconds / targetSecs) * 100);
     const expectedEnd = startedAt
-      ? new Date(startedAt.getTime() + targetSecs * 1000)
+      ? new Date(nowMs + remainingSecs * 1000)
       : null;
     const statusbarOfficeStart = document.getElementById("statusbarOfficeStart");
     const statusbarOfficeElapsed = document.getElementById(
@@ -1579,13 +1592,28 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
         ? formatTimeShort(expectedEnd)
         : "--:--";
     }
+    const statusbarOfficeTiming = document.querySelector(
+      ".statusbar-office-timing",
+    );
+    if (statusbarOfficeTiming) {
+      statusbarOfficeTiming.title = officeState.isRunning
+        ? `Started ${startedAt ? startedAt.toLocaleString() : "today"} · ${formatHM(elapsedSeconds)} tracked · Estimated end ${expectedEnd.toLocaleString()}`
+        : startedAt
+          ? `Paused · ${formatHM(elapsedSeconds)} tracked · Estimated end if resumed now: ${expectedEnd.toLocaleString()}`
+          : "Office timer has not started today";
+    }
+    if (statusbarOfficeElapsed) {
+      statusbarOfficeElapsed.title = `${formatHM(elapsedSeconds)} of ${formatTargetShort(rec.targetMinutes)} tracked`;
+    }
     const timeRangeEl = document.getElementById("officeTimerTimeRange");
     if (timeRangeEl) {
       timeRangeEl.textContent = startedAt
         ? `Start ${formatTimeShort(startedAt)} · End ${formatTimeShort(expectedEnd)}`
         : "Connect to office Wi-Fi to start";
       timeRangeEl.title = startedAt
-        ? `Started ${startedAt.toLocaleString()} · Target end ${expectedEnd.toLocaleString()}`
+        ? `Started ${startedAt.toLocaleString()} · ${
+            officeState.isRunning ? "Estimated end" : "Estimated end if resumed now"
+          } ${expectedEnd.toLocaleString()}`
         : "Timer starts automatically when you connect to a noted office network";
     }
 
@@ -1783,8 +1811,20 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     ]);
 
     if (configRes?.success && configRes.config) {
+      const configuredNetworks = Array.isArray(configRes.config.officeNetworks)
+        ? configRes.config.officeNetworks.map((network) =>
+            String(network || "").trim().toLowerCase(),
+          )
+        : [];
+      const needsDefaultNetworkMigration =
+        DEFAULT_OFFICE_CONFIG.officeNetworks.some(
+          (network) => !configuredNetworks.includes(network.toLowerCase()),
+        );
       store.officeConfig = normalizeOfficeConfig(configRes.config);
       save(keys.officeConfig, store.officeConfig);
+      if (needsDefaultNetworkMigration) {
+        await syncOfficeConfigToFirebase();
+      }
     }
 
     if (todayRes?.success && todayRes.record) {
@@ -1803,17 +1843,13 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     const activeSession = [...todayRecord.sessions].reverse().find((session) => session.active === true);
     if (activeSession) {
       const nowMs = Date.now();
-      const firstSession = todayRecord.sessions.find((session) => Number.isFinite(Date.parse(session.start)));
-      const startMs = firstSession ? Date.parse(firstSession.start) : Date.parse(activeSession.start);
       const sessionStartMs = Date.parse(activeSession.start);
       const targetSeconds = todayRecord.targetMinutes * 60;
-      todayRecord.elapsedSeconds = Number.isFinite(startMs)
-        ? Math.min(targetSeconds, Math.max(0, Math.floor((nowMs - startMs) / 1000)))
-        : todayRecord.elapsedSeconds;
       activeSession.durationSeconds = Number.isFinite(sessionStartMs)
         ? Math.max(0, Math.floor((nowMs - sessionStartMs) / 1000))
         : activeSession.durationSeconds;
       activeSession.end = new Date(nowMs).toISOString();
+      todayRecord.elapsedSeconds = getTrackedOfficeSeconds(todayRecord, nowMs);
       if (todayRecord.elapsedSeconds >= targetSeconds) {
         activeSession.active = false;
         todayRecord.lastCheckOut = formatTimeShort(new Date(nowMs));
@@ -1898,14 +1934,18 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
     document.body.classList.toggle("browser-assistant-open", isOpen);
     requestAnimationFrame(() => {
       syncBrowserAssistantResizer();
-      resizeBrowserHost();
+      const resize = resizeBrowserHost();
+      if (isOpen && focusInput) {
+        Promise.resolve(resize).then(() => {
+          if (panel.hidden || panel.inert) return;
+          const input = document.getElementById("cmd");
+          if (input && !input.disabled) {
+            input.focus({ preventScroll: true });
+          }
+        });
+      }
     });
-    if (isOpen && focusInput) {
-      requestAnimationFrame(() => {
-        resizeBrowserHost();
-        document.getElementById("cmd").focus({ preventScroll: true });
-      });
-    } else if (!isOpen) {
+    if (!isOpen) {
       button.focus();
     }
   }
@@ -2524,25 +2564,25 @@ import { DEFAULT_AVAILABLE_FOODS } from "../../database/foodCatalogData.js";
 
   function resizeBrowserHost() {
     if (window.electronAPI?.resizeBrowser) {
-      window.electronAPI.resizeBrowser().catch((error) => {
+      return window.electronAPI.resizeBrowser().catch((error) => {
         console.error("Unable to resize the browser view:", error);
       });
-      return;
     }
     if (window.jarvisCore?.isCapacitor && window.jarvisCore?.tabStore) {
       const el = document.getElementById("browser");
       if (el && document.body.dataset.page === "browser") {
         const r = el.getBoundingClientRect();
-        window.jarvisCore.tabStore
-          .setViewportBounds({
-            x: Math.round(r.left),
-            y: Math.round(r.top),
-            width: Math.round(r.width),
-            height: Math.round(r.height),
-          })
-          .catch(() => {});
+        return window.jarvisCore.tabStore.setViewportBounds({
+          x: Math.round(r.left),
+          y: Math.round(r.top),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        }).catch((error) => {
+          console.error("Unable to resize the browser view:", error);
+        });
       }
     }
+    return Promise.resolve();
   }
   window.resizeJarvisBrowserHost = resizeBrowserHost;
 

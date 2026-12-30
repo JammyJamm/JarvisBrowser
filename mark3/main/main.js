@@ -59,6 +59,7 @@ const {
 const {
   resolvePendingHumanVerification,
 } = require("./human-verification.js");
+const { ConversationManager } = require("./conversation-manager.js");
 
 let win;
 let tabManager;
@@ -77,10 +78,12 @@ let lastNetworkSignature = "";
 let lastReverseGeocodeRequestAt = 0;
 const activeDownloads = new Map();
 const activeAgentTasks = new Map();
+const retainedAgentSessions = new Map();
 const pendingActionApprovals = new Map();
 const pendingHumanVerifications = new Map();
 const hookedSessions = new WeakSet();
 let boundsUpdateGeneration = 0;
+let conversationManager = null;
 
 app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
 app.commandLine.appendSwitch("remote-debugging-port", "0");
@@ -108,6 +111,34 @@ function getConfiguredBrowserProvider() {
     "playwright-mcp": getPlaywrightMcpController,
     camofox: getCamofoxBrowserProvider,
   });
+}
+
+async function getConversationManager() {
+  if (!conversationManager) {
+    conversationManager = new ConversationManager({
+      filePath: path.join(
+        app.getPath("userData"),
+        "browser-agent-conversation.json",
+      ),
+    });
+  }
+  await conversationManager.initialize();
+  return conversationManager;
+}
+
+async function closeRetainedAgentSessions(taskId = null) {
+  const failures = [];
+  for (const [sessionTaskId, retained] of retainedAgentSessions) {
+    if (taskId && sessionTaskId !== taskId) continue;
+    retainedAgentSessions.delete(sessionTaskId);
+    try {
+      await retained.provider.closeSession(retained.session);
+    } catch (error) {
+      failures.push(error);
+      console.error("[Browser provider] Retained session cleanup failed.", error);
+    }
+  }
+  return failures;
 }
 
 function makeAbortError() {
@@ -214,6 +245,27 @@ function requestHumanVerification(sender, taskId, details, signal, options = {})
   const waitSettings = readVerificationWaitSettings();
   const providerName = String(options.providerName || "playwright-mcp");
   const onStatus = (status) => {
+    console.info(
+      "[Browser verification]",
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        executionId: status.executionId || String(taskId),
+        requestId: status.requestId || "",
+        provider: providerName,
+        tabId: status.tabId || "",
+        state: status.state,
+        lifecycleState:
+          status.lifecycleState ||
+          ({
+            cleared: "VERIFICATION_CLEARED",
+            timeout: "FAILED",
+            failed: "FAILED",
+            connection_retry: "WAITING_FOR_HUMAN",
+            connection_recovered: "WAITING_FOR_HUMAN",
+          }[status.state] || "WAITING_FOR_HUMAN"),
+        reason: status.error?.message || "",
+      }),
+    );
     if (status.state === "cleared") {
       console.info(
         `[Browser] Human verification cleared; continuing the existing ${providerName} task.`,
@@ -273,6 +325,7 @@ function requestHumanVerification(sender, taskId, details, signal, options = {})
       isChallengeActive: options.isChallengeActive,
       shouldRetryError: options.shouldRetryError,
       providerName,
+      tabId: options.tabId,
       interactiveViewerAvailable: Boolean(options.interactiveViewerUrl),
       openInteractiveViewer: options.interactiveViewerUrl
         ? () => shell.openExternal(options.interactiveViewerUrl)
@@ -1123,11 +1176,36 @@ ipcMain.handle("agent:ollama-health", async (event) => {
   return aiEngine.getOllamaRuntimeDiagnostics();
 });
 
+ipcMain.handle("agent:conversation-state", async (event) => {
+  assertDashboardIpcCaller(event);
+  const manager = await getConversationManager();
+  return manager.getSnapshot();
+});
+
+ipcMain.handle("agent:clear-conversation", async (event) => {
+  assertDashboardIpcCaller(event);
+  const manager = await getConversationManager();
+  const clearing = manager.clear().then(
+    (state) => ({ state }),
+    (error) => ({ error }),
+  );
+  const activeTasks = [...activeAgentTasks.values()];
+  for (const task of activeTasks) task.controller.abort();
+  const sessionFailures = await closeRetainedAgentSessions();
+  await Promise.all(activeTasks.map((task) => task.completion));
+  const clearResult = await clearing;
+  if (clearResult.error) throw clearResult.error;
+  return {
+    state: clearResult.state,
+    warnings: sessionFailures.length
+      ? ["A retained browser tab could not be closed; browser profile data was not cleared."]
+      : [],
+  };
+});
+
 ipcMain.handle("agent:run-task", async (event, request = {}) => {
   assertDashboardIpcCaller(event);
 
-  const aiEngineModule = await getAiEngineModule();
-  const aiEngine = aiEngineModule.default;
   const options =
     request && typeof request === "object" && !Array.isArray(request)
       ? request
@@ -1145,21 +1223,83 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
     throw new Error("A browser task is already running. Stop it before starting another.");
   }
 
+  const manager = await getConversationManager();
+  const conversation = await manager.resolveUserMessage(command, taskId);
+  const route = conversation.route;
+  if (
+    [
+      "duplicate_confirmation",
+      "needs_clarification",
+      "rejected_pending_action",
+    ].includes(route.type)
+  ) {
+    await manager.appendAssistantReply(route.reply, {
+      taskId: route.taskId,
+      epoch: conversation.epoch,
+    });
+    return {
+      success: true,
+      taskState: "NEEDS_USER_INPUT",
+      reply: route.reply,
+    };
+  }
+  if (route.type === "cancel") {
+    const sessionFailures = await closeRetainedAgentSessions(route.taskId);
+    const reply = sessionFailures.length
+      ? `${route.reply} The browser session could not be fully closed.`
+      : route.reply;
+    await manager.appendAssistantReply(reply, {
+      taskId: route.taskId,
+      epoch: conversation.epoch,
+    });
+    return { success: true, cancelled: true, taskState: "CANCELLED", reply };
+  }
+  if (!["new_task", "continue_task", "confirm_pending_action"].includes(route.type)) {
+    throw new Error("The conversation could not determine how to route this message.");
+  }
+
+  const conversationTaskId = String(route.taskId || taskId);
+  if (!/^[\w-]{1,100}$/.test(conversationTaskId)) {
+    throw new Error("The stored Browser Agent task identifier is invalid.");
+  }
+  if (route.type === "new_task") {
+    await closeRetainedAgentSessions();
+  }
+  await manager.beginTask({
+    route,
+    taskId: conversationTaskId,
+    epoch: conversation.epoch,
+  });
+  if (!manager.isCurrentEpoch(conversation.epoch)) {
+    throw new Error("The conversation was cleared before the task could start.");
+  }
+
   const abortController = new AbortController();
+  let resolveCompletion;
+  const completion = new Promise((resolve) => {
+    resolveCompletion = resolve;
+  });
   activeAgentTasks.set(taskId, {
     sender: event.sender,
     controller: abortController,
+    completion,
+    epoch: conversation.epoch,
   });
   let activeWebContents = null;
   let activeTab = {};
+  let aiEngine = null;
   let browserProvider = null;
   let browserProviderName = "";
   let browserSession = null;
+  let retainBrowserSession = false;
   let ocrCache = null;
   let ocrEvidenceCount = 0;
   const maxOcrEvidenceCount = 5;
   const sendProgress = (progress) => {
-    if (!event.sender.isDestroyed()) {
+    if (
+      manager.isCurrentEpoch(conversation.epoch) &&
+      !event.sender.isDestroyed()
+    ) {
       event.sender.send("agent:task-progress", { taskId, ...progress });
     }
   };
@@ -1220,6 +1360,8 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
           })
         ) {
           ocrCache = { url: snapshot.url, text: "" };
+          snapshot.hasSensitiveControl = true;
+          snapshot.hasSensitivePaymentControl = true;
           sendProgress({
             state: "ocr_skipped_sensitive",
             message: "Local OCR detected a sensitive payment or credential page; its text was not sent to the task planner.",
@@ -1280,6 +1422,9 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
   };
 
   try {
+    const aiEngineModule = await getAiEngineModule();
+    aiEngine = aiEngineModule.default;
+    if (abortController.signal.aborted) throw makeAbortError();
     const selectedProvider = getConfiguredBrowserProvider();
     browserProviderName = selectedProvider.name;
     browserProvider = selectedProvider.provider;
@@ -1315,6 +1460,31 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
       }
       initialUrl = validateUrl.call(tabManager, initialUrl);
     }
+    const persistedResumeUrl =
+      route.pendingAction?.pageUrl ||
+      (route.type !== "new_task"
+        ? conversation.state.current_browser_url
+        : "");
+    if (persistedResumeUrl) {
+      try {
+        const parsedResumeUrl = new URL(persistedResumeUrl);
+        if (["http:", "https:"].includes(parsedResumeUrl.protocol)) {
+          initialUrl = parsedResumeUrl.href;
+          if (browserProviderName === "camofox") {
+            const validateUrl = tabManager?.normalizeAndValidateNavigationUrl;
+            if (typeof validateUrl !== "function") {
+              throw new Error("Browser navigation settings are unavailable.");
+            }
+            initialUrl = validateUrl.call(tabManager, initialUrl);
+          }
+        }
+      } catch (error) {
+        if (error?.message === "Browser navigation settings are unavailable.") {
+          throw error;
+        }
+        console.warn("[Browser Agent] Ignoring an invalid saved resume URL.");
+      }
+    }
     const interactiveViewerUrl =
       typeof browserProvider.getInteractiveViewerUrl === "function"
         ? browserProvider.getInteractiveViewerUrl()
@@ -1327,16 +1497,80 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
     });
     console.info(`[Browser provider] Connecting provider=${browserProviderName}.`);
 
-    browserSession = await browserProvider.openSession(activeWebContents, {
-      initialUrl,
-      preferredUrl: initialUrl,
-      taskId,
-      signal: abortController.signal,
-    });
-    const connection = await browserProvider.checkConnectionHealth(
+    const retainedSession =
+      route.type === "new_task"
+        ? null
+        : retainedAgentSessions.get(conversationTaskId);
+    if (
+      retainedSession &&
+      retainedSession.providerName === browserProviderName
+    ) {
+      browserSession = retainedSession.session;
+      retainedAgentSessions.delete(conversationTaskId);
+      console.info("[Browser provider] Reusing the conversation browser session.", {
+        provider: browserProviderName,
+        taskId: conversationTaskId,
+      });
+    } else {
+      if (retainedSession) {
+        await closeRetainedAgentSessions(conversationTaskId);
+      }
+      browserSession = await browserProvider.openSession(activeWebContents, {
+        initialUrl,
+        preferredUrl: initialUrl,
+        taskId: conversationTaskId,
+        signal: abortController.signal,
+      });
+    }
+    let connection = await browserProvider.checkConnectionHealth(
       browserSession,
       abortController.signal,
     );
+    if (!connection.connected && retainedSession) {
+      console.warn("[Browser provider] Reopening a stale conversation session.", {
+        provider: browserProviderName,
+        taskId: conversationTaskId,
+        error: connection.error || "",
+      });
+      try {
+        await browserProvider.closeSession(browserSession);
+      } catch (error) {
+        console.warn(
+          "[Browser provider] Could not close the stale session before recovery.",
+          error.message,
+        );
+      }
+      let recoveredInitialUrl = initialUrl;
+      try {
+        const retainedUrl = new URL(
+          String(retainedSession.session.currentUrl || ""),
+        );
+        if (["http:", "https:"].includes(retainedUrl.protocol)) {
+          recoveredInitialUrl = retainedUrl.href;
+          if (browserProviderName === "camofox") {
+            const validateUrl = tabManager?.normalizeAndValidateNavigationUrl;
+            if (typeof validateUrl === "function") {
+              recoveredInitialUrl = validateUrl.call(
+                tabManager,
+                recoveredInitialUrl,
+              );
+            }
+          }
+        }
+      } catch {
+        recoveredInitialUrl = initialUrl;
+      }
+      browserSession = await browserProvider.openSession(activeWebContents, {
+        initialUrl: recoveredInitialUrl,
+        preferredUrl: initialUrl,
+        taskId: conversationTaskId,
+        signal: abortController.signal,
+      });
+      connection = await browserProvider.checkConnectionHealth(
+        browserSession,
+        abortController.signal,
+      );
+    }
     if (!connection.connected) {
       throw new Error(
         `The ${browserProviderName} browser session did not become healthy${connection.error ? `: ${connection.error}` : "."}`,
@@ -1359,12 +1593,16 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
       memory: connection.memory,
       latencyMs: connection.latencyMs,
     });
+    await manager.updateBrowserUrl(
+      browserSession?.page?.url?.() || browserSession?.currentUrl || "",
+      conversation.epoch,
+    );
 
     if (typeof aiEngine?.runBrowserTask !== "function") {
       throw new Error("Browser task planning is unavailable.");
     }
 
-    return await aiEngine.runBrowserTask(command, {
+    const taskResult = await aiEngine.runBrowserTask(route.command, {
       getPageSnapshot,
       getCurrentPageUrl: () =>
         browserSession?.page?.url?.() || browserSession?.currentUrl || "",
@@ -1400,6 +1638,10 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
       getRuntimeConfig: aiEngine.getOllamaConfig,
       searchEngineId: String(options.searchEngineId || "google").slice(0, 40),
       customSearchUrl: String(options.customSearchUrl || "").slice(0, 2048),
+      conversationHistory: manager.getPlannerHistory(),
+      priorExecutionHistory: route.completedActions || [],
+      confirmedPendingAction: route.pendingAction || null,
+      continuationGuidance: route.guidance || "",
       getTaskDownloads: ({ signal } = {}) =>
         browserProvider.getTaskDownloads(browserSession, { signal }),
       selectUploadFiles: async (_context, { signal } = {}) => {
@@ -1481,7 +1723,28 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
           {
             providerName: browserProviderName,
             interactiveViewerUrl,
+            tabId:
+              browserProviderName === "camofox"
+                ? browserSession?.tabId
+                : "",
             isChallengeActive: async ({ signal: monitorSignal }) => {
+              if (browserProviderName === "camofox") {
+                const health = await browserProvider.checkConnectionHealth(
+                  browserSession,
+                  monitorSignal,
+                );
+                if (!health.connected) {
+                  const error = new Error(
+                    health.error ||
+                      "The Camofox browser session is disconnected or its tab is unavailable.",
+                  );
+                  error.code =
+                    health.tabAvailable === false
+                      ? "CAMOFOX_TAB_NOT_FOUND"
+                      : "CAMOFOX_SESSION_DISCONNECTED";
+                  throw error;
+                }
+              }
               const currentSnapshot = await browserProvider.getPageSnapshot(
                 browserSession,
                 { signal: monitorSignal },
@@ -1495,6 +1758,7 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
                       "CAMOFOX_CONNECTION_LOST",
                       "CAMOFOX_TIMEOUT",
                       "CAMOFOX_UNAVAILABLE",
+                      "CAMOFOX_SESSION_DISCONNECTED",
                     ].includes(error?.code) ||
                     (error?.code !== "CAMOFOX_MEMORY_FAILURE" &&
                       Number.isInteger(error?.status) &&
@@ -1506,38 +1770,145 @@ ipcMain.handle("agent:run-task", async (event, request = {}) => {
       },
       requestUserApproval: (details, { signal } = {}) =>
         requestActionApproval(event.sender, taskId, details, signal),
-      onProgress: async (progress) =>
-        sendProgress({ ...progress, provider: browserProviderName }),
+      onProgress: async (progress) => {
+        const lifecycleState =
+          progress.state === "task_state"
+            ? ({
+                IN_PROGRESS: "RUNNING",
+                RESUMING: "RESUMING",
+                COMPLETED: "COMPLETED",
+                FAILED: "FAILED",
+              }[progress.taskState] || "")
+            : progress.state === "task_outcome"
+              ? progress.taskState === "COMPLETED"
+                ? "COMPLETED"
+                : progress.taskState === "FAILED"
+                  ? "FAILED"
+                  : ""
+              : "";
+        if (lifecycleState) {
+          console.info(
+            "[Browser verification]",
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              executionId: taskId,
+              requestId: "",
+              provider: browserProviderName,
+              tabId:
+                browserProviderName === "camofox"
+                  ? browserSession?.tabId || ""
+                  : "",
+              lifecycleState,
+              reason: progress.message || progress.reply || "",
+            }),
+          );
+        }
+        await manager.recordProgress(progress, conversation.epoch);
+        sendProgress({ ...progress, provider: browserProviderName });
+      },
       signal: abortController.signal,
       debug: Boolean(options.debug),
       maxSteps: 40,
     });
+    await manager.recordTaskResult(
+      conversationTaskId,
+      {
+        ...taskResult,
+        currentBrowserUrl:
+          browserSession?.page?.url?.() || browserSession?.currentUrl || "",
+      },
+      conversation.epoch,
+    );
+    if (taskResult?.reply) {
+      await manager.appendAssistantReply(taskResult.reply, {
+        taskId: conversationTaskId,
+        epoch: conversation.epoch,
+      });
+    }
+    retainBrowserSession = !taskResult?.cancelled;
+    return taskResult;
   } catch (error) {
     if (abortController.signal.aborted || error?.name === "AbortError") {
-      return {
+      const result = {
         success: true,
         cancelled: true,
+        taskState: "CANCELLED",
         reply: "Browser task stopped by user.",
       };
+      await manager.recordTaskResult(
+        conversationTaskId,
+        {
+          ...result,
+          currentBrowserUrl:
+            browserSession?.page?.url?.() || browserSession?.currentUrl || "",
+        },
+        conversation.epoch,
+      );
+      await manager.appendAssistantReply(result.reply, {
+        taskId: conversationTaskId,
+        epoch: conversation.epoch,
+      });
+      retainBrowserSession = manager.isCurrentEpoch(conversation.epoch);
+      return result;
     }
+    const failureReply = error?.message || "The browser task failed unexpectedly.";
+    console.error(
+      "[Browser verification]",
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        executionId: taskId,
+        requestId: "",
+        provider: browserProviderName,
+        tabId:
+          browserProviderName === "camofox"
+            ? browserSession?.tabId || ""
+            : "",
+        lifecycleState: "FAILED",
+        reason: failureReply,
+      }),
+    );
+    await manager.recordTaskResult(
+      conversationTaskId,
+      {
+        success: false,
+        taskState: "FAILED",
+        currentBrowserUrl:
+          browserSession?.page?.url?.() || browserSession?.currentUrl || "",
+      },
+      conversation.epoch,
+    );
+    await manager.appendAssistantReply(failureReply, {
+      taskId: conversationTaskId,
+      epoch: conversation.epoch,
+    });
+    retainBrowserSession = manager.isCurrentEpoch(conversation.epoch);
     throw error;
   } finally {
     activeAgentTasks.delete(taskId);
     if (browserProvider && browserSession) {
-      try {
-        await browserProvider.closeSession(browserSession);
-      } catch (error) {
-        sendProgress({
-          state: "browser_session_cleanup_failed",
-          provider: browserProviderName,
-          message: error.message,
+      if (retainBrowserSession && manager.isCurrentEpoch(conversation.epoch)) {
+        retainedAgentSessions.set(conversationTaskId, {
+          provider: browserProvider,
+          providerName: browserProviderName,
+          session: browserSession,
         });
-        console.error(
-          `[Browser provider] Could not close ${browserProviderName} session.`,
-          error,
-        );
+      } else {
+        try {
+          await browserProvider.closeSession(browserSession);
+        } catch (error) {
+          sendProgress({
+            state: "browser_session_cleanup_failed",
+            provider: browserProviderName,
+            message: error.message,
+          });
+          console.error(
+            `[Browser provider] Could not close ${browserProviderName} session.`,
+            error,
+          );
+        }
       }
     }
+    resolveCompletion();
   }
 });
 
@@ -2316,6 +2687,9 @@ ipcMain.handle("capture:export-csv", async (event, options = {}) => {
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
+  getConversationManager().catch((error) => {
+    console.error("[Browser Agent] Conversation history initialization failed.", error);
+  });
   try {
     await startLocalBackend();
   } catch (error) {
@@ -2353,5 +2727,8 @@ app.on("window-all-closed", () => {
 
 app.on("will-quit", () => {
   pageIntelService?.dispose().catch(() => {});
+  closeRetainedAgentSessions().catch((error) => {
+    console.error("[Browser provider] Could not close retained sessions.", error);
+  });
   if (backendServer?.listening) backendServer.close();
 });

@@ -10,6 +10,7 @@ function resolvePendingHumanVerification(
     isChallengeActive,
     shouldRetryError,
     providerName,
+    tabId,
     interactiveViewerAvailable,
     openInteractiveViewer,
     timeoutMs,
@@ -44,6 +45,17 @@ function resolvePendingHumanVerification(
   return new Promise((resolve, reject) => {
     const monitorController = new AbortController();
     let settled = false;
+    let checkNow = null;
+    let checkRequested = false;
+    const reportLifecycle = (state, lifecycleState) =>
+      onStatus({
+        state,
+        lifecycleState,
+        executionId: String(taskId),
+        requestId,
+        providerName,
+        tabId: String(tabId || ""),
+      });
     const cleanup = () => {
       signal?.removeEventListener("abort", onAbort);
       pendingRequests.delete(requestId);
@@ -71,7 +83,12 @@ function resolvePendingHumanVerification(
       sender,
       taskId,
       providerName,
-      respond: finish,
+      respond: () => {
+        if (settled) return false;
+        if (checkNow) return checkNow();
+        checkRequested = true;
+        return true;
+      },
       openInteractiveViewer:
         typeof openInteractiveViewer === "function"
           ? openInteractiveViewer
@@ -82,6 +99,8 @@ function resolvePendingHumanVerification(
       onAbort();
       return;
     }
+    reportLifecycle("required", "VERIFICATION_REQUIRED");
+    reportLifecycle("waiting_for_human", "WAITING_FOR_HUMAN");
 
     try {
       sender.send("agent:human-verification-required", {
@@ -109,7 +128,30 @@ function resolvePendingHumanVerification(
       signal: monitorController.signal,
       timeoutMs,
       pollIntervalMs,
-      onStatus,
+      onCheckNow: (requestCheckNow) => {
+        checkNow = requestCheckNow;
+        if (checkRequested) {
+          checkRequested = false;
+          checkNow();
+        }
+      },
+      onStatus: (status) =>
+        onStatus({
+          ...status,
+          lifecycleState:
+            status.lifecycleState ||
+            ({
+              cleared: "VERIFICATION_CLEARED",
+              timeout: "FAILED",
+              failed: "FAILED",
+              connection_retry: "WAITING_FOR_HUMAN",
+              connection_recovered: "WAITING_FOR_HUMAN",
+            }[status.state] || "WAITING_FOR_HUMAN"),
+          executionId: String(taskId),
+          requestId,
+          providerName,
+          tabId: String(tabId || ""),
+        }),
     }).then(finish, (error) => {
       if (!settled && error?.name !== "AbortError") fail(error);
     });

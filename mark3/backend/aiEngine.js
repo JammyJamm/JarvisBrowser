@@ -135,6 +135,7 @@ const browserActionSchemas = [
   ["ask_user", ["question"], ["question"]],
   ["search", ["query"], ["query"]],
   ["navigate", ["url"], ["url"]],
+  ["back", [], []],
   ["scroll", ["direction", "pixels"], ["direction", "pixels"]],
   ["click", ["targetId"], ["targetId"]],
   ["type", ["targetId", "value"], ["targetId", "value"]],
@@ -918,6 +919,11 @@ function validateSingleBrowserAction(plan, elements, currentUrl = "") {
         answer: answer || `Navigate to ${new URL(url).hostname}.`,
       };
     }
+    case "back":
+      return {
+        type: "back",
+        answer: answer || "Go back one page in the current browser tab.",
+      };
     case "search": {
       const query = String(plan.query || "")
         .trim()
@@ -2572,7 +2578,7 @@ async function planBrowserAction(command, context = {}) {
     new Set((input.toLowerCase().match(/[a-z0-9]{3,}/g) || []).slice(0, 20)),
   );
   const plannerElements = elements
-    .map(({ id, kind, label, href, placeholder }) => {
+    .map(({ id, kind, label, href, placeholder, visualOnly }) => {
       const compactHref = kind === "link" ? compactPlannerHref(href) : "";
       const control = {
         id,
@@ -2580,6 +2586,7 @@ async function planBrowserAction(command, context = {}) {
         ...(label ? { label: label.slice(0, 64) } : {}),
         ...(compactHref ? { href: compactHref } : {}),
         ...(placeholder ? { placeholder: placeholder.slice(0, 64) } : {}),
+        ...(visualOnly ? { visualOnly: true } : {}),
       };
       const searchableText = `${control.label || ""} ${control.placeholder || ""} ${control.href || ""}`.toLowerCase();
       const relevance =
@@ -2607,8 +2614,8 @@ async function planBrowserAction(command, context = {}) {
       ? context.conversationHistory
       : []
   )
-    .slice(-2)
-    .map((turn) => `${turn.role}: ${String(turn.content || "").slice(0, 160)}`)
+    .slice(-8)
+    .map((turn) => `${turn.role}: ${String(turn.content || "").slice(0, 300)}`)
     .join("\n");
   const destinationResolutionAction = completedActions
     .slice()
@@ -2674,9 +2681,9 @@ async function planBrowserAction(command, context = {}) {
   const prompt = `You are Jarvis, an autonomous browser task runner using validated Playwright MCP actions.
 
 First identify the user's overall objective from the complete request, independently of the current page. Treat the current page as a starting state, not a restriction. Choose exactly one next action that advances the objective; the application will observe the page again after it executes.
-Actions: ask_user (request an essential missing or genuinely ambiguous detail), chat (ordinary conversation with no browser goal), answer (report an observed result), search (query the configured search engine to discover an appropriate website; provide query, never a URL), navigate (HTTP/HTTPS URL or valid hostname), scroll (up/down, 100–900 px), click, type (literal value, 1–500 characters), select, upload. Include only fields required by the chosen action. Ask_user requires one concise question; chat and answer require a concise answer.
+Actions: ask_user (request an essential missing or genuinely ambiguous detail), chat (ordinary conversation with no browser goal), answer (report an observed result), search (query the configured search engine to discover an appropriate website; provide query, never a URL), navigate (HTTP/HTTPS URL or valid hostname), back (go back one page in the current browser tab), scroll (up/down, 100–900 px), click, type (literal value, 1–500 characters), select, upload. Include only fields required by the chosen action. Ask_user requires one concise question; chat and answer require a concise answer.
 When a clear web task has no explicit destination or its destination URL cannot be safely resolved, use search with a concise query faithful to the user's request instead of asking for a URL or relying on an unrelated current page. For an explicitly named destination with a validated official URL, navigate directly to it; after it loads, use its native search controls for the requested item. Use the current page only when it is relevant to the objective or the user explicitly refers to it. Do not invent URLs or claim that a search result is verified before observing it.
-Use only visible listed controls and their exact integer targetId values, never use Playwright refs. For ordinary conversation unrelated to the page, choose chat. Use answer only when the complete user objective is already achieved and supported by this page. If no suitable control exists, explain the blocker or ask for the missing detail.
+Use only listed controls and their exact integer targetId values, never use Playwright refs. A control marked visualOnly is a target slot, not a confirmed DOM element: choose it only when the attached screenshot clearly shows a unique matching control. The application will locate it again from a fresh screenshot before interaction; never guess its location. For ordinary conversation unrelated to the page, choose chat. Use answer only when the complete user objective is already achieved and supported by this page. If no suitable control exists, explain the blocker or ask for the missing detail.
 
 Task progression and entity matching:
 - Keep the original user objective authoritative. Completed browser actions are history, not proof that the whole task is complete.
@@ -3371,6 +3378,8 @@ async function measureExecutionStage(
 function describePlannedAction(plan, target) {
   const label = String(target?.label || target?.placeholder || "page control");
   switch (plan.type) {
+    case "back":
+      return "Planned: go back one page in the current browser tab.";
     case "navigate": {
       if (plan.destinationResolution?.stage === "lookup") {
         const searchHost = new URL(plan.url).hostname;
@@ -3395,6 +3404,7 @@ function describePlannedAction(plan, target) {
 
 function findEquivalentTarget(elements, plannedTarget) {
   if (!Array.isArray(elements) || !plannedTarget) return null;
+  if (plannedTarget.visualOnly === true) return plannedTarget;
   const matches = elements.filter(
     (element) =>
       element.kind === plannedTarget.kind &&
@@ -4081,6 +4091,9 @@ async function runBrowserTask(
     selectUploadFiles,
     getTaskDownloads = null,
     conversationHistory = [],
+    priorExecutionHistory = [],
+    confirmedPendingAction = null,
+    continuationGuidance = "",
     searchEngineId = "google",
     customSearchUrl = "",
     debug = false,
@@ -4104,10 +4117,17 @@ async function runBrowserTask(
   const limit = Math.max(1, Math.min(Number(maxSteps) || 40, 40));
   const interactionRetryLimit = readInteractionRetryLimit();
   const taskStartedAt = performance.now();
-  const executedActions = [];
+  const executionId = randomUUID();
+  const executedActions = Array.isArray(priorExecutionHistory)
+    ? priorExecutionHistory
+        .filter((action) => action && typeof action === "object")
+        .slice(-60)
+        .map((action) => ({ ...action }))
+    : [];
   const navigationFailures = [];
   let pageForPlanning = null;
-  let planningGuidance = "";
+  let planningGuidance = String(continuationGuidance || "").slice(0, 1000);
+  let confirmedActionConsumed = false;
   let totalSteps = 0;
   let progressStep = 0;
   let runtimeReported = false;
@@ -4123,6 +4143,11 @@ async function runBrowserTask(
   let totalGeneratedTokens = 0;
   let taskState = "NOT_STARTED";
   const onProgress = async (progress) => {
+    const event = {
+      ...progress,
+      executionId,
+      timestamp: new Date().toISOString(),
+    };
     if (progress?.state === "planner_retry") plannerRetryCount += 1;
     if (
       progress?.state === "trace" &&
@@ -4145,8 +4170,34 @@ async function runBrowserTask(
       totalPromptTokens += Number(progress.promptTokens) || 0;
       totalGeneratedTokens += Number(progress.generatedTokens) || 0;
     }
+    if (
+      progress?.state === "trace" ||
+      [
+        "planned",
+        "working",
+        "step_complete",
+        "evidence_collected",
+        "goal_conditions_evaluated",
+        "verification_result",
+        "recovery_attempt",
+        "task_outcome",
+      ].includes(progress?.state)
+    ) {
+      console.info(`[Browser Agent] ${JSON.stringify({
+        event: progress?.state === "trace"
+          ? `${progress.stage}_${progress.phase}`
+          : progress?.state,
+        timestamp: event.timestamp,
+        executionId,
+        actionId: progress?.action_id || progress?.actionId || null,
+        step: progress?.step ?? null,
+        stage: progress?.stage || null,
+        status: progress?.status || progress?.taskState || null,
+        reason: progress?.failureReason || progress?.message || null,
+      })}`);
+    }
     if (typeof progressCallback === "function") {
-      await progressCallback(progress);
+      await progressCallback(event);
     }
   };
 
@@ -4343,14 +4394,104 @@ async function runBrowserTask(
       });
 
     let observedPage = page;
-    let verification = await verify(observedPage);
-    let observationRefreshed = false;
     let verificationRefreshError = "";
+    try {
+      const currentPage = await measureExecutionStage(
+        "verification_evidence",
+        step,
+        onProgress,
+        () =>
+          getPageSnapshot({
+            purpose: "goal_verification_preflight",
+          }),
+        { purpose: "goal_verification_preflight" },
+      );
+      if (!currentPage?.url) {
+        throw new Error("The fresh browser snapshot had no current URL.");
+      }
+      observedPage = currentPage;
+    } catch (error) {
+      if (signal?.aborted || error?.name === "AbortError") throw error;
+      verificationRefreshError = String(
+        error?.message || "The current browser state could not be collected.",
+      ).slice(0, 240);
+      await onProgress({
+        state: "verification_observation_unavailable",
+        step,
+        message: verificationRefreshError,
+      });
+      return {
+        status: "partially_completed",
+        reply:
+          "The browser action may have succeeded, but I could not collect fresh page evidence to verify the requested result.",
+        evidence: [],
+        remaining: ["Re-observe the current page before deciding the outcome."],
+        canContinue: false,
+        observedPage,
+        observationRefreshed: false,
+        verificationUncertain: true,
+        verificationRefreshError,
+      };
+    }
+
+    await onProgress({
+      state: "evidence_collected",
+      step,
+      purpose: "goal_verification",
+      url: String(observedPage?.url || ""),
+      title: String(observedPage?.title || ""),
+      visibleElementCount: Array.isArray(observedPage?.elements)
+        ? observedPage.elements.length
+        : 0,
+      textLength: String(observedPage?.text || "").length,
+    });
+    let verification;
+    try {
+      verification = await verify(observedPage);
+    } catch (error) {
+      if (signal?.aborted || error?.name === "AbortError") throw error;
+      const verificationError = String(
+        error?.message || "The goal verifier could not evaluate the current page.",
+      ).slice(0, 240);
+      await onProgress({
+        state: "verification_observation_unavailable",
+        step,
+        message: verificationError,
+      });
+      return {
+        status: "partially_completed",
+        reply:
+          "The browser actions were not reported as failed, but goal verification timed out or became unavailable. I did not repeat any successful actions.",
+        evidence: [],
+        remaining: ["Verify the requested outcome from the current page."],
+        canContinue: false,
+        observedPage,
+        observationRefreshed: false,
+        verificationUncertain: true,
+        verificationRefreshError: verificationError,
+      };
+    }
+    await onProgress({
+      state: "goal_conditions_evaluated",
+      step,
+      method: "observable-page-evidence",
+      status: verification.status,
+      evidenceCount: verification.evidence.length,
+      remainingCount: verification.remaining.length,
+    });
+    let observationRefreshed = false;
     if (
       verification.status === "partially_completed" &&
       verificationRefreshCount < 1
     ) {
       verificationRefreshCount += 1;
+      await onProgress({
+        state: "recovery_attempt",
+        step,
+        recoveryType: "verification_evidence_refresh",
+        attempt: verificationRefreshCount,
+        reason: "The initial goal check did not establish completion.",
+      });
       try {
         const refreshedPage = await measureExecutionStage(
           "verification_refresh",
@@ -4359,18 +4500,37 @@ async function runBrowserTask(
           () =>
             getPageSnapshot({
               purpose: "goal_verification_refresh",
-              settleMs: 500,
             }),
           { purpose: "goal_verification_refresh" },
         );
         if (!refreshedPage?.url) {
           throw new Error("The refreshed browser snapshot had no current URL.");
         }
+        const verificationPage = observedPage;
         observedPage = refreshedPage;
         observationRefreshed = true;
-        if (pageObservationChanged(page, refreshedPage)) {
+        await onProgress({
+          state: "evidence_collected",
+          step,
+          purpose: "goal_verification_refresh",
+          url: String(refreshedPage.url || ""),
+          title: String(refreshedPage.title || ""),
+          visibleElementCount: Array.isArray(refreshedPage.elements)
+            ? refreshedPage.elements.length
+            : 0,
+          textLength: String(refreshedPage.text || "").length,
+        });
+        if (pageObservationChanged(verificationPage, refreshedPage)) {
           try {
             verification = await verify(refreshedPage);
+            await onProgress({
+              state: "goal_conditions_evaluated",
+              step,
+              method: "refreshed-observable-page-evidence",
+              status: verification.status,
+              evidenceCount: verification.evidence.length,
+              remainingCount: verification.remaining.length,
+            });
           } catch (error) {
             if (signal?.aborted || error?.name === "AbortError") throw error;
             verificationRefreshError = String(
@@ -4521,32 +4681,99 @@ async function runBrowserTask(
       throw new Error("Could not inspect the active browser tab.");
     }
 
+    const visionImageDataUrl = String(page.visionImageDataUrl || "");
+    const visualOnlyInteraction =
+      Boolean(visionImageDataUrl) &&
+      Array.isArray(page.elements) &&
+      page.elements.length === 0 &&
+      /\b(?:click|tap|press|select|choose|open|close|expand|collapse|toggle|activate|enter|type)\b/i.test(
+        input,
+      ) &&
+      !page.hasSensitiveControl &&
+      !page.hasSensitivePaymentControl &&
+      !classifyAccessRestriction(page) &&
+      !IRREVERSIBLE_ACTION_PATTERN.test(input);
+    if (visualOnlyInteraction) {
+      page.elements = [
+        ["button", "Visual-only button target"],
+        ["link", "Visual-only link target"],
+        ["input", "Visual-only text field target"],
+        ["tab", "Visual-only tab target"],
+        ["menuitem", "Visual-only menu item target"],
+      ].map(([kind, label], id) => ({
+        id,
+        ref: `v${id}`,
+        kind,
+        label,
+        visualOnly: true,
+      }));
+    }
+
     await transitionTaskState(
       "PLANNING",
       "Planning the next steps from the current page.",
     );
-    const visionImageDataUrl = String(page.visionImageDataUrl || "");
     delete page.visionImageDataUrl;
-    const plannerResult = await measureExecutionStage(
-      "planner",
-      progressStep + 1,
-      onProgress,
-      () =>
-        planBrowserAction(input, {
+    let plannerResult;
+    if (confirmedPendingAction && !confirmedActionConsumed) {
+      const pending = confirmedPendingAction;
+      if (
+        pending.confirmation_status !== "confirmed" ||
+        typeof pending.action_id !== "string" ||
+        !pending.plan ||
+        !["click", "upload"].includes(pending.plan.type)
+      ) {
+        throw new Error("The confirmed action is invalid or no longer available.");
+      }
+      if (!pending.pageUrl || page.url !== pending.pageUrl) {
+        const reply =
+          "The page changed since the action was presented for confirmation. I stopped without carrying it out. Ask me to review the updated page, and I will present any consequential action for fresh confirmation.";
+        return finishTask("NEEDS_USER_INPUT", reply, {
+          actions: executedActions,
           page,
-          visionImageDataUrl,
-          conversationHistory,
-          completedActions: executedActions,
-          navigationFailures,
-          searchEngineId,
-          customSearchUrl,
-          verificationGuidance: planningGuidance,
-          debug,
-          signal,
-          onProgress,
-          step: progressStep + 1,
-        }),
-    );
+        });
+      }
+      const freshTarget = findEquivalentTarget(page.elements, pending.target);
+      if (!freshTarget) {
+        return finishTask(
+          "NEEDS_USER_INPUT",
+          "The confirmed control is no longer uniquely identifiable on the current page. I stopped without carrying out the action. Ask me to review the page and present a fresh action for confirmation.",
+          {
+            actions: executedActions,
+            page,
+          },
+        );
+      }
+      const targetId = page.elements.indexOf(freshTarget);
+      plannerResult = {
+        plan: { ...pending.plan, targetId, actionId: pending.action_id },
+        actions: [
+          { ...pending.plan, targetId, actionId: pending.action_id },
+        ],
+      };
+      confirmedActionConsumed = true;
+    } else {
+      plannerResult = await measureExecutionStage(
+        "planner",
+        progressStep + 1,
+        onProgress,
+        () =>
+          planBrowserAction(input, {
+            page,
+            visionImageDataUrl,
+            conversationHistory,
+            completedActions: executedActions,
+            navigationFailures,
+            searchEngineId,
+            customSearchUrl,
+            verificationGuidance: planningGuidance,
+            debug,
+            signal,
+            onProgress,
+            step: progressStep + 1,
+          }),
+      );
+    }
     const plannedActions = Array.isArray(plannerResult.actions)
       ? plannerResult.actions
       : [plannerResult.plan];
@@ -4623,6 +4850,7 @@ async function runBrowserTask(
     const actionProgressSteps = [];
     for (let index = 0; index < currentBatch.length; index += 1) {
       const plan = currentBatch[index];
+      plan.actionId = plan.actionId || randomUUID();
       const plannedTarget = Number.isInteger(plan.targetId)
         ? page.elements?.[plan.targetId]
         : null;
@@ -4639,8 +4867,10 @@ async function runBrowserTask(
         await onProgress({
           step: actionStep,
           state: "planned",
+          action_id: plan.actionId,
           action: plan.type,
           target: plannedTarget?.label || null,
+          url: page.url,
           planLength: currentBatch.length,
           message: describePlannedAction(plan, plannedTarget),
         });
@@ -4679,7 +4909,7 @@ async function runBrowserTask(
             purpose: approvalLikely ? "approval_context" : "changed_page",
           },
         );
-      } else if (plannedTarget?.ref) {
+      } else if (plannedTarget?.ref && plannedTarget.visualOnly !== true) {
         currentPage = await measureExecutionStage(
           "page_revalidation",
           actionStep,
@@ -4698,6 +4928,14 @@ async function runBrowserTask(
           onProgress,
           getPageSnapshot,
           { purpose: "legacy_control_check" },
+        );
+      } else if (plan.type === "back") {
+        currentPage = await measureExecutionStage(
+          "page_revalidation",
+          actionStep,
+          onProgress,
+          getPageSnapshot,
+          { purpose: "browser_history_navigation" },
         );
       } else {
         const currentUrl = await getCurrentPageUrl();
@@ -4752,7 +4990,10 @@ async function runBrowserTask(
         }
       }
 
-      if (requiresManualFinalAction(currentPage, plan, currentTarget)) {
+      if (
+        requiresManualFinalAction(currentPage, plan, currentTarget) &&
+        !(confirmedPendingAction && confirmedActionConsumed)
+      ) {
         const message =
           "The task is ready for your review. I stopped before the final consequential action; complete it manually in the browser.";
         if (typeof onProgress === "function") {
@@ -4767,7 +5008,34 @@ async function runBrowserTask(
           actions: executedActions,
           page: currentPage,
           pendingAction: {
+            action_id: plan.actionId,
             type: plan.type,
+            plan: {
+              ...plan,
+              ...(Array.isArray(plan.paths) ? { paths: undefined } : {}),
+            },
+            target: currentTarget
+              ? {
+                  kind: currentTarget.kind,
+                  label: currentTarget.label,
+                  ref: currentTarget.ref || "",
+                  href: currentTarget.href || "",
+                  placeholder: currentTarget.placeholder || "",
+                }
+              : null,
+            pageUrl: currentPage.url,
+            arguments: {
+              ...(Number.isInteger(plan.targetId)
+                ? { targetId: plan.targetId }
+                : {}),
+              ...(plan.value !== undefined ? { value: plan.value } : {}),
+              ...(plan.direction !== undefined
+                ? { direction: plan.direction }
+                : {}),
+              ...(plan.pixels !== undefined ? { pixels: plan.pixels } : {}),
+            },
+            prompt: message,
+            confirmation_status: "pending",
           },
         });
       }
@@ -4963,8 +5231,20 @@ async function runBrowserTask(
         await onProgress({
           step: actionStep,
           state: "working",
+          action_id: plan.actionId,
           action: plan.type,
           target: currentTarget?.label || null,
+          url: currentPage.url,
+          arguments: {
+            ...(Number.isInteger(plan.targetId)
+              ? { targetId: plan.targetId }
+              : {}),
+            ...(plan.value !== undefined ? { value: plan.value } : {}),
+            ...(plan.url !== undefined ? { url: plan.url } : {}),
+            ...(plan.direction !== undefined
+              ? { direction: plan.direction }
+              : {}),
+          },
           message: plan.answer || `Working on step ${actionStep}.`,
         });
       }
@@ -5016,7 +5296,7 @@ async function runBrowserTask(
                   attemptNumber === 1
                     ? "playwright-dom"
                     : attemptNumber === 2
-                      ? "refreshed-dom"
+                      ? "dom-inspection"
                       : "accessibility-role";
                 const attempt = retryManager.beginAttempt(method);
                 await onProgress({
@@ -5036,7 +5316,11 @@ async function runBrowserTask(
                   result = await runAction(
                     attemptPage,
                     attemptTarget,
-                    attemptNumber === 3 ? "accessibility" : "dom",
+                    attemptNumber === 2
+                      ? "dom-inspection"
+                      : attemptNumber === 3
+                        ? "accessibility"
+                        : "dom",
                   );
                 } catch (error) {
                   lastClickError = error;
@@ -5523,7 +5807,6 @@ async function runBrowserTask(
                     () =>
                       getPageSnapshot({
                         purpose: "visual_click_post_click_verification",
-                        settleMs: 350,
                       }),
                     {},
                   );
@@ -5652,7 +5935,6 @@ async function runBrowserTask(
               () =>
                 getPageSnapshot({
                   purpose: "navigation_confirmation",
-                  settleMs: 350,
                 }),
               { destination: compactPlannerHref(plan.url) },
             );
@@ -5698,7 +5980,7 @@ async function runBrowserTask(
               description: `${result.description || "Navigation completed."} Browser is now at ${confirmedHost}.`,
             };
           },
-          { action: plan.type },
+          { action: plan.type, actionId: plan.actionId },
         );
         if (!execution || execution.success === false) {
           throw new Error(
@@ -5721,7 +6003,6 @@ async function runBrowserTask(
                 () =>
                   getPageSnapshot({
                     purpose: "navigation_failure_recovery",
-                    settleMs: 500,
                   }),
                 { purpose: "navigation_failure_recovery" },
               );
@@ -5815,6 +6096,15 @@ async function runBrowserTask(
             () => verifyCurrentPage(recoveredPage, actionStep, uncertainAction),
           );
           const verifiedPage = verification.observedPage || recoveredPage;
+          executedActions.push({
+            action_id: plan.actionId,
+            action: plan.type,
+            target: currentTarget?.label || currentTarget?.placeholder || null,
+            url: verifiedPage.url,
+            result:
+              "The browser action timed out; the action was not repeated and its outcome remains uncertain.",
+            outcome: "uncertain",
+          });
           if (verification.status === "completed") {
             return finishTask("COMPLETED", verification.reply, {
               actions: executedActions,
@@ -5842,6 +6132,14 @@ async function runBrowserTask(
           if (userApprovedAction || actionRecoveryCount >= 2) throw error;
           actionRecoveryCount += 1;
           totalActionRecoveryCount += 1;
+          await onProgress({
+            step: actionStep,
+            state: "recovery_attempt",
+            action_id: plan.actionId,
+            recoveryType: "action_failure_reobservation",
+            attempt: actionRecoveryCount,
+            reason: String(error?.message || "The action did not finish cleanly."),
+          });
           pageForPlanning = await measureExecutionStage(
             "page_snapshot",
             actionStep,
@@ -5867,6 +6165,15 @@ async function runBrowserTask(
       if (plan.type === "navigate") {
         pageForPlanning = navigationConfirmedPage;
         planningPageChanged = true;
+      } else if (plan.type === "back") {
+        pageForPlanning = await measureExecutionStage(
+          "page_snapshot",
+          actionStep,
+          onProgress,
+          getPageSnapshot,
+          { purpose: "browser_history_navigation_result" },
+        );
+        planningPageChanged = true;
       }
       totalSteps += 1;
       noProgressVerificationRounds = 0;
@@ -5877,6 +6184,7 @@ async function runBrowserTask(
         onProgress,
         async () => {
           executedActions.push({
+            action_id: plan.actionId,
             action: plan.type,
             target: currentTarget?.label || currentTarget?.placeholder || null,
             url: currentPage.url,
@@ -5896,6 +6204,9 @@ async function runBrowserTask(
               : {}),
             ...(plan.type === "type" && isSearchField(currentTarget)
               ? { value: plan.value }
+              : {}),
+            ...(execution.stateSync
+              ? { stateSync: { ...execution.stateSync } }
               : {}),
           });
 
@@ -5921,8 +6232,13 @@ async function runBrowserTask(
             await onProgress({
               step: actionStep,
               state: "step_complete",
+              action_id: executedActions.at(-1)?.action_id,
               action: plan.type,
               target: currentTarget?.label || null,
+              url: currentPage.url,
+              ...(execution.stateSync
+                ? { stateSync: { ...execution.stateSync } }
+                : {}),
               message:
                 execution.description ||
                 execution.message ||

@@ -64,6 +64,13 @@ assert.equal(
   }),
   true,
 );
+assert.equal(
+  shouldCaptureTaskVisualEvidence("Click the visible tab", {
+    text: "Canvas-rendered page content that does not expose interactive controls to the accessibility tree.",
+    elements: [],
+  }),
+  true,
+);
 
 const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "jarvis-cdp-test-"));
 const debugServer = http.createServer((_request, response) => {
@@ -375,6 +382,90 @@ try {
   await page.route("https://flipkart.test/**", (route) =>
     route.fulfill({ contentType: "text/html", body: fixture }),
   );
+  await page.route("https://flipkart.test/sync-navigation", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>Navigation start</title>
+        <a href="https://flipkart.test/sync-destination">Open destination</a>`,
+    }),
+  );
+  await page.route("https://flipkart.test/sync-destination", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Destination</title><h1>Destination loaded</h1>",
+    }),
+  );
+  await page.route("https://flipkart.test/sync-spa", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>SPA start</title>
+        <button id="spa">Open SPA view</button><main>Initial view</main>
+        <script>
+          document.querySelector("#spa").addEventListener("click", () => {
+            history.pushState({}, "", "/sync-spa-view");
+            document.title = "SPA view";
+            document.querySelector("main").textContent = "SPA view is ready";
+          });
+        </script>`,
+    }),
+  );
+  await page.route("https://flipkart.test/sync-delayed", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>Delayed content</title>
+        <button id="load">Load content</button><main>Waiting</main>
+        <script>
+          document.querySelector("#load").addEventListener("click", () => {
+            setTimeout(() => {
+              document.querySelector("main").textContent = "Delayed content ready";
+            }, 120);
+          });
+        </script>`,
+    }),
+  );
+  await page.route("https://flipkart.test/sync-disappearing", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>Disappearing control</title>
+        <button id="remove">Remove this control</button><main></main>
+        <script>
+          document.querySelector("#remove").addEventListener("click", (event) => {
+            event.currentTarget.remove();
+            document.querySelector("main").textContent = "Control removed";
+          });
+        </script>`,
+    }),
+  );
+  await page.route("https://flipkart.test/sync-modal", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>Modal</title>
+        <button id="open">Open dialog</button><dialog>Dialog is open</dialog>
+        <script>
+          document.querySelector("#open").addEventListener("click", () => {
+            document.querySelector("dialog").showModal();
+          });
+        </script>`,
+    }),
+  );
+  await page.route("https://flipkart.test/sync-protected", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>Protected</title>
+        <button id="login">Continue</button>
+        <script>
+          document.querySelector("#login").addEventListener("click", () => {
+            location.href = "/sync-login";
+          });
+        </script>`,
+    }),
+  );
+  await page.route("https://flipkart.test/sync-login", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Sign in</title><h1>Sign in required</h1>",
+    }),
+  );
   await page.route("https://flipkart.test/upload", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -421,6 +512,14 @@ try {
     getURL: () => page.url(),
     getTitle: () => page.title(),
   });
+  await page.goto("https://flipkart.test/home");
+  await page.goto("https://flipkart.test/product/iphone-18");
+  await mcpController.executeAction(mcpSession, {
+    plan: { type: "back" },
+    target: null,
+  });
+  assert.equal(page.url(), "https://flipkart.test/home");
+  await page.goto("https://flipkart.test/product/iphone-18");
   assert.match(
     (await mcpController.getPageSnapshot(mcpSession)).text,
     /iPhone 18/,
@@ -433,6 +532,133 @@ try {
     targetedSnapshot.elements.map(({ label }) => label),
     ["Add to cart"],
   );
+
+  await page.setContent(`<div id="shadow-host"></div>
+    <iframe title="Embedded controls" srcdoc="<div role='tab' aria-label='Frame tab' aria-selected='false'>Frame tab</div>"></iframe>
+    <script>
+      const root = document.querySelector("#shadow-host").attachShadow({ mode: "open" });
+      const tab = document.createElement("div");
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-label", "Shadow tab");
+      tab.setAttribute("aria-selected", "false");
+      tab.textContent = "Shadow tab";
+      tab.addEventListener("click", () => tab.setAttribute("aria-selected", "true"));
+      root.append(tab);
+    </script>`);
+  await page
+    .frameLocator("iframe")
+    .locator('[role="tab"]')
+    .evaluate((tab) =>
+      tab.addEventListener("click", () =>
+        tab.setAttribute("aria-selected", "true"),
+      ),
+    );
+  const domInspectedPage = await mcpController.getPageSnapshot(mcpSession);
+  const shadowTab = domInspectedPage.elements.find(
+    ({ label }) => label === "Shadow tab",
+  );
+  const frameTab = domInspectedPage.elements.find(
+    ({ label }) => label === "Frame tab",
+  );
+  assert.match(shadowTab?.ref || "", /^d\d+_\d+$/);
+  assert.match(frameTab?.ref || "", /^d\d+_\d+$/);
+  await mcpController.executeAction(mcpSession, {
+    plan: { type: "click" },
+    target: shadowTab,
+    interactionStrategy: "dom-inspection",
+  });
+  await mcpController.executeAction(mcpSession, {
+    plan: { type: "click" },
+    target: frameTab,
+    interactionStrategy: "dom-inspection",
+  });
+  assert.equal(
+    await page.locator("#shadow-host").evaluate((host) =>
+      host.shadowRoot.querySelector('[role="tab"]').getAttribute("aria-selected"),
+    ),
+    "true",
+    "A control omitted from the accessibility snapshot should remain actionable through DOM inspection.",
+  );
+  assert.equal(
+    await page
+      .frameLocator("iframe")
+      .locator('[role="tab"]')
+      .getAttribute("aria-selected"),
+    "true",
+    "DOM inspection should discover and act on visible controls in iframes.",
+  );
+  await page.goto("https://flipkart.test/product/iphone-18");
+
+  const clickByLabel = async (url, pattern) => {
+    await page.goto(url);
+    const before = await mcpController.getPageSnapshot(mcpSession);
+    const target = before.elements.find(({ label }) => pattern.test(label));
+    assert(target, `The ${pattern} control should be available.`);
+    const result = await mcpController.executeAction(mcpSession, {
+      plan: { type: "click", actionId: `sync-${url.split("/").pop()}` },
+      target,
+    });
+    const after = await mcpController.getPageSnapshot(mcpSession, {
+      purpose: "goal_verification_refresh",
+    });
+    return { target, result, after };
+  };
+  const fullNavigation = await clickByLabel(
+    "https://flipkart.test/sync-navigation",
+    /open destination/i,
+  );
+  assert.equal(fullNavigation.result.stateSync.navigationDetected, true);
+  assert.equal(fullNavigation.after.url, "https://flipkart.test/sync-destination");
+  assert.match(fullNavigation.after.text, /Destination loaded/);
+
+  const spaNavigation = await clickByLabel(
+    "https://flipkart.test/sync-spa",
+    /open spa view/i,
+  );
+  assert.equal(spaNavigation.result.stateSync.navigationDetected, true);
+  assert.equal(spaNavigation.after.url, "https://flipkart.test/sync-spa-view");
+  assert.match(spaNavigation.after.text, /SPA view is ready/);
+
+  const delayedContent = await clickByLabel(
+    "https://flipkart.test/sync-delayed",
+    /load content/i,
+  );
+  assert.equal(delayedContent.result.stateSync.pageStateStabilized, true);
+  assert.match(delayedContent.after.text, /Delayed content ready/);
+
+  const disappearingControl = await clickByLabel(
+    "https://flipkart.test/sync-disappearing",
+    /remove this control/i,
+  );
+  assert.equal(disappearingControl.result.stateSync.navigationDetected, false);
+  assert.match(disappearingControl.after.text, /Control removed/);
+  assert(!disappearingControl.after.elements.some(({ label }) => /remove this control/i.test(label)));
+  const staleControlSnapshot = await mcpController.getPageSnapshot(mcpSession, {
+    target: disappearingControl.target.ref,
+    depth: 2,
+  });
+  assert(
+    !staleControlSnapshot.elements.some(
+      ({ ref }) => ref === disappearingControl.target.ref,
+    ),
+    "A stale accessibility reference must not be presented as current evidence.",
+  );
+
+  const modal = await clickByLabel(
+    "https://flipkart.test/sync-modal",
+    /open dialog/i,
+  );
+  assert.match(modal.after.text, /Dialog is open/);
+
+  const loginRedirect = await clickByLabel(
+    "https://flipkart.test/sync-protected",
+    /continue/i,
+  );
+  assert.equal(loginRedirect.result.stateSync.navigationDetected, true);
+  assert.equal(loginRedirect.after.url, "https://flipkart.test/sync-login");
+  assert.match(loginRedirect.after.text, /Sign in required/);
+
+  await page.goto("https://flipkart.test/product/iphone-18");
 
   const visualTestPage = await context.newPage();
   await visualTestPage.setContent(

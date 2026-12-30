@@ -2843,7 +2843,7 @@ webview {
 }
 
 #assistantLiveView .cmd-box textarea {
-  padding-right: 120px;
+  padding-right: 158px;
 }
 
 #assistantLiveView .statusBlock #statusText {
@@ -2867,6 +2867,53 @@ webview {
 
 #stopAgentTaskBtn[hidden] {
   display: none !important;
+}
+
+.clear-agent-history-btn {
+  position: absolute;
+  right: 112px;
+  bottom: 8px;
+  z-index: 1;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.clear-agent-history-btn .feather-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.clear-agent-history-btn:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.agent-conversation-message {
+  max-width: 92%;
+  padding: 9px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-conversation-message-user {
+  align-self: flex-end;
+}
+
+.agent-conversation-message-assistant {
+  align-self: flex-start;
+}
+
+.agent-conversation-message p {
+  margin: 0;
 }
 
 .assistant-panel-toolbar {

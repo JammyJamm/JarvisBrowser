@@ -18,6 +18,7 @@ Buffer.from([0x89, 0x50, 0x4e, 0x47]).copy(png);
 png.writeUInt32BE(1280, 16);
 png.writeUInt32BE(720, 20);
 let healthRecoveries = 0;
+let browserDisconnected = false;
 let nextTabId = 0;
 let failNextAction = false;
 let failNextMemoryCheck = false;
@@ -57,8 +58,8 @@ const server = createServer(async (request, response) => {
     writeJson(response, 200, {
       ok: true,
       engine: "camoufox",
-      browserConnected: true,
-      browserRunning: true,
+      browserConnected: !browserDisconnected,
+      browserRunning: !browserDisconnected,
       activeTabs: tabs.size,
       activeSessions: 1,
       memory: { rssMb: 100, heapUsedMb: 50 },
@@ -132,7 +133,11 @@ const server = createServer(async (request, response) => {
       downloads: [{ url: "https://files.example/report.csv", state: "completed" }],
     });
   } else if (request.method === "POST" && action === "navigate") {
+    tab.previousUrl = tab.url;
     tab.url = body.url;
+    writeJson(response, 200, { ok: true, url: tab.url });
+  } else if (request.method === "POST" && action === "back") {
+    tab.url = tab.previousUrl || tab.url;
     writeJson(response, 200, { ok: true, url: tab.url });
   } else if (request.method === "POST" && ["click", "type", "scroll"].includes(action)) {
     if (failNextAction) {
@@ -211,6 +216,11 @@ try {
   assert.equal(connection.connected, true);
   assert.equal(connection.tabAvailable, true);
   assert.equal(connection.memory.rssMb, 100);
+  browserDisconnected = true;
+  const disconnected = await provider.checkConnectionHealth(session);
+  assert.equal(disconnected.browserConnected, false);
+  assert.equal(disconnected.connected, false);
+  browserDisconnected = false;
 
   const snapshot = await provider.getPageSnapshot(session);
   assert.equal(snapshot.url, "https://example.test/start");
@@ -238,6 +248,11 @@ try {
     target: null,
   });
   assert.equal(session.currentUrl, "https://example.test/next");
+  await provider.executeAction(session, {
+    plan: { type: "back" },
+    target: null,
+  });
+  assert.equal(session.currentUrl, "https://example.test/start");
   await provider.executeAction(session, {
     plan: { type: "click" },
     target: { ref: "e1", label: "Continue" },

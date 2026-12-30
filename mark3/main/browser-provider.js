@@ -77,6 +77,7 @@ function waitForChallengeClear({
   timeoutMs,
   pollIntervalMs,
   onStatus = () => {},
+  onCheckNow = () => {},
 }) {
   if (typeof isChallengeActive !== "function") {
     return Promise.reject(new TypeError("A challenge-state callback is required."));
@@ -95,6 +96,8 @@ function waitForChallengeClear({
     const monitorController = new AbortController();
     let settled = false;
     let consecutiveErrors = 0;
+    let pollInProgress = false;
+    let checkRequested = false;
     let pollTimer;
     let timeout;
 
@@ -122,8 +125,23 @@ function waitForChallengeClear({
       }
     };
 
+    const schedulePoll = (delay) => {
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(poll, delay);
+    };
+    const checkNow = () => {
+      if (settled) return false;
+      if (pollInProgress) {
+        checkRequested = true;
+      } else {
+        schedulePoll(0);
+      }
+      return true;
+    };
+
     const poll = async () => {
-      if (settled) return;
+      if (settled || pollInProgress) return;
+      pollInProgress = true;
       try {
         const active = await isChallengeActive({
           signal: monitorController.signal,
@@ -160,10 +178,25 @@ function waitForChallengeClear({
             error,
           });
         }
+      } finally {
+        pollInProgress = false;
       }
-      if (!settled) pollTimer = setTimeout(poll, pollIntervalMs);
+      if (!settled) {
+        if (checkRequested) {
+          checkRequested = false;
+          schedulePoll(0);
+        } else {
+          schedulePoll(pollIntervalMs);
+        }
+      }
     };
 
+    try {
+      onCheckNow(checkNow);
+    } catch (error) {
+      settle(reject, error);
+      return;
+    }
     signal?.addEventListener("abort", onAbort, { once: true });
     timeout = setTimeout(() => {
       const error = new Error(
@@ -173,7 +206,7 @@ function waitForChallengeClear({
       settle(reject, error);
       reportStatus({ state: "timeout", timeoutMs });
     }, timeoutMs);
-    pollTimer = setTimeout(poll, 0);
+    schedulePoll(0);
     if (signal?.aborted) onAbort();
   });
 }

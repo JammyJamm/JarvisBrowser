@@ -41,6 +41,8 @@ assert.equal(typeof exposed.myDocumentsAPI.downloadFile, "function");
 assert.equal(typeof exposed.myDocumentsAPI.onUploadProgress, "function");
 assert.equal(typeof exposed.pageAgentAPI.getOllamaConfig, "function");
 assert.equal(typeof exposed.pageAgentAPI.checkOllama, "function");
+assert.equal(typeof exposed.pageAgentAPI.getConversationState, "function");
+assert.equal(typeof exposed.pageAgentAPI.clearConversation, "function");
 assert.equal(typeof exposed.pageAgentAPI.runTask, "function");
 assert.equal(typeof exposed.pageAgentAPI.cancelTask, "function");
 assert.equal(typeof exposed.pageAgentAPI.respondToActionApproval, "function");
@@ -57,6 +59,8 @@ await exposed.myDocumentsAPI.uploadFile({ fileName: "plan.pdf" });
 await exposed.myDocumentsAPI.downloadFile("file-1");
 await exposed.pageAgentAPI.getOllamaConfig();
 await exposed.pageAgentAPI.checkOllama();
+await exposed.pageAgentAPI.getConversationState();
+await exposed.pageAgentAPI.clearConversation();
 await exposed.pageAgentAPI.runTask({ command: "Inspect this page" });
 await exposed.pageAgentAPI.cancelTask("task-1");
 await exposed.pageAgentAPI.respondToHumanVerification("verification-1", true);
@@ -72,6 +76,8 @@ assert.deepEqual(
     "my-documents:download-file",
     "agent:ollama-config",
     "agent:ollama-health",
+    "agent:conversation-state",
+    "agent:clear-conversation",
     "agent:run-task",
     "agent:cancel-task",
     "agent:human-verification-response",
